@@ -1,66 +1,121 @@
-from sqlalchemy.ext.asyncio import AsyncSession
-from ..repository.projects_repository import ProjectRepository
+
+from ..repository.dynamo_projects_repo import DynamoDBProjectRepository
+from ..repository.dynamodb_audit_repo import DynamoDBAuditRepository
+from datetime import date, datetime, timezone
+from ..core.exceptions import (
+    BusinessRuleError,
+    ResourceNotFoundError,
+    DuplicateResourceError
+)
+
 
 class ProjectService:
-    def __init__(self,session:AsyncSession):
-        self.session = session
-        self.repository = ProjectRepository(session)
+    def __init__(self, repository, audit_repository):
+        self.repository = repository
+        self.audit_repository = audit_repository
 
-    async def create_project(self,project):
+    async def create_project(self, project):
+        project_data = project.model_dump()
 
-        try:
-            new_project = await self.repository.create(project)
-            await self.session.commit()
-            return new_project
-        except:
-            await self.session.rollback()
-            raise
+        existing = await self.repository.get_by_id(
+            project_data["project_id"]
+        )
+
+        if existing:
+            raise DuplicateResourceError("Project already exists")
+
+        created_project = await self.repository.create(project_data)
+
+        now = datetime.now(timezone.utc).isoformat()
+
+        audit_data = {
+            "event_id": f"AUD#PROJ#{project_data['project_id']}#{now}",
+            "entity_type": "Project",
+            "entity_id": project_data["project_id"],
+            "actor_id": "SYSTEM",
+            "action": "CREATE",
+            "timestamp": now,
+            "before": None,
+            "after": created_project,
+        }
+
+        await self.audit_repository.create(audit_data)
+
+        return created_project
 
     async def get_all_project(self):
         return await self.repository.get_all()
 
-    async def get_by_id(self,project_id:int):
+    async def get_by_id(self, project_id: str):
         return await self.repository.get_by_id(project_id)
 
-    async def update_project(self,project_id:int, project_data):
+    async def update_project(self, project_id: str, project_data):
         existing = await self.repository.get_by_id(project_id)
 
         if existing is None:
-            raise ValueError("Project not found")
+            raise ResourceNotFoundError("Project not found")
 
-        
-        updated_data = project_data.model_dump(exclude_unset = True)
+        updated_data = project_data.model_dump(exclude_unset=True)
 
-        start_date = updated_data.get("start_date", existing.start_date)
-        end_date = updated_data.get("end_date", existing.end_date)
+        if not updated_data:
+            return existing
 
-        if start_date and end_date and end_date < start_date:
-            raise ValueError ("End date must be after start date")
+        start_date = updated_data.get("start_date", existing["start_date"])
+        end_date = updated_data.get("end_date", existing["end_date"])
 
-        try:
-            updated_project = await self.repository.update(existing,updated_data)
-            await self.session.commit()
-            return updated_project
-        except :
-            await self.session.rollback()
-            raise
+        if isinstance(start_date, str):
+            start_date = date.fromisoformat(start_date)
 
-    async def delete_project(self, project_id:int):
+        if isinstance(end_date, str):
+            end_date = date.fromisoformat(end_date)
+
+        if end_date < start_date:
+            raise BusinessRuleError(
+                "Project end date cannot be earlier than start date"
+            )
+
+        updated_project = await self.repository.update(
+            project_id, updated_data
+        )
+
+        now = datetime.now(timezone.utc).isoformat()
+
+        audit_data = {
+            "event_id": f"AUD#PROJ#{project_id}#{now}",
+            "entity_type": "Project",
+            "entity_id": project_id,
+            "actor_id": "SYSTEM",
+            "action": "UPDATE",
+            "timestamp": now,
+            "before": existing,
+            "after": updated_project,
+        }
+
+        await self.audit_repository.create(audit_data)
+
+        return updated_project
+
+    async def delete_project(self, project_id: str):
         existing = await self.repository.get_by_id(project_id)
+
         if existing is None:
-            raise ValueError("Project not found")
+            raise ResourceNotFoundError("Project not found")
 
-        try:
-            await self.repository.delete(existing)
-            await self.session.commit()
-        except:
-            await self.session.rollback()
-            raise
+        deleted_project = await self.repository.delete(project_id)
 
-        
-    
+        now = datetime.now(timezone.utc).isoformat()
 
+        audit_data = {
+            "event_id": f"AUD#PROJ#{project_id}#{now}",
+            "entity_type": "Project",
+            "entity_id": project_id,
+            "actor_id": "SYSTEM",
+            "action": "DELETE",
+            "timestamp": now,
+            "before": existing,
+            "after": None,
+        }
 
-    
-    
-        
+        await self.audit_repository.create(audit_data)
+
+        return deleted_project

@@ -1,15 +1,21 @@
+
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from .database import create_tables
-from . import models
+from .core.dynamodb import dynamodb_lifespan
+from .core.exceptions import (
+    ResourceNotFoundError,
+    DuplicateResourceError,
+    BusinessRuleError,
+)
 
-from .routers.employee import router as employee_router
+from .routers.engineer import router as employee_router
 from .routers.project import router as project_router
-from .routers.resource import router as resource_router
-from .routers.assignment import router as assignment_router
+from .routers.allocation import router as allocation_router
+from .routers.audit import router as audit_router
 
 
 logging.basicConfig(
@@ -23,11 +29,44 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await create_tables()
-    yield
+    async with dynamodb_lifespan(app):
+        yield
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(ResourceNotFoundError)
+async def not_found_exception_handler(
+    request: Request, exc: ResourceNotFoundError
+):
+    logger.warning("%s - %s", request.url.path, exc)
+    return JSONResponse(
+        status_code=404,
+        content={"detail": str(exc) or "Resource not found"},
+    )
+
+
+@app.exception_handler(DuplicateResourceError)
+async def duplicate_exception_handler(
+    request: Request, exc: DuplicateResourceError
+):
+    logger.warning("%s - %s", request.url.path, exc)
+    return JSONResponse(
+        status_code=409,
+        content={"detail": str(exc) or "Resource already exists"},
+    )
+
+
+@app.exception_handler(BusinessRuleError)
+async def business_rule_exception_handler(
+    request: Request, exc: BusinessRuleError
+):
+    logger.warning("%s - %s", request.url.path, exc)
+    return JSONResponse(
+        status_code=400,
+        content={"detail": str(exc) or "Business rule violation"},
+    )
 
 
 @app.get("/")
@@ -37,5 +76,5 @@ async def root():
 
 app.include_router(employee_router)
 app.include_router(project_router)
-app.include_router(resource_router)
-app.include_router(assignment_router)
+app.include_router(allocation_router)
+app.include_router(audit_router)
