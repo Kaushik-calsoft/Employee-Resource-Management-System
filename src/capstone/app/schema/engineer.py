@@ -9,6 +9,7 @@ class EmployeeCreate(BaseModel):
     department: str = Field(..., min_length=1, max_length=100)
     active: bool = True
     role: str = "Engineer"
+    cognito_user_id: str | None = None
 
 
 class EmployeeUpdate(BaseModel):
@@ -16,6 +17,7 @@ class EmployeeUpdate(BaseModel):
     department: str | None = Field(default=None, min_length=1, max_length=100)
     active: bool | None = None
     role: str | None = None
+    cognito_user_id: str | None = None
 
 
 class EmployeeResponse(BaseModel):
@@ -25,5 +27,6 @@ class EmployeeResponse(BaseModel):
     department: str
     active: bool
     role: str
+    cognito_user_id: str | None = None
     created_at: datetime
     updated_at: datetime

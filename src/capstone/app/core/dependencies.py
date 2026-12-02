@@ -57,10 +57,7 @@ def get_employee_service(request: Request):
     engineer_repository = DynamoDBEngineerRepository(table)
     audit_repository = DynamoDBAuditRepository(table)
 
-    return EmployeeService(
-        engineer_repository,
-        audit_repository,
-    )
+    return EmployeeService(engineer_repository,audit_repository)
 
 
 def get_project_service(request: Request):
@@ -69,7 +66,4 @@ def get_project_service(request: Request):
     project_repository = DynamoDBProjectRepository(table)
     audit_repository = DynamoDBAuditRepository(table)
 
-    return ProjectService(
-        project_repository,
-        audit_repository,
-    )
+    return ProjectService(project_repository,audit_repository)

@@ -2,8 +2,7 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Request, Security
 
 from .core.dynamodb import dynamodb_lifespan
 from .core.exceptions import (
@@ -16,6 +15,10 @@ from .routers.engineer import router as employee_router
 from .routers.project import router as project_router
 from .routers.allocation import router as allocation_router
 from .routers.audit import router as audit_router
+
+from fastapi import FastAPI, Request, Depends
+from .core.security import get_current_user
+from .core.security import require_role
 
 
 logging.basicConfig(
@@ -33,7 +36,14 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    lifespan=lifespan,
+    swagger_ui_init_oauth={
+        "clientId": "3k36inphvan4v6j8udhl5k0d40",
+        "usePkceWithAuthorizationCodeGrant": True,
+    },
+)
+
 
 
 @app.exception_handler(ResourceNotFoundError)
@@ -81,6 +91,24 @@ async def unexpected_exception_handler(
         content={"detail": "Internal server error"},
     )
 
+@app.get("/auth-test")
+async def auth_test(
+    current_user: dict = Depends(get_current_user)):
+    return {
+        "message": "JWT verified successfully",
+        "user_id": current_user.get("sub"),
+        "role": current_user.get("role"),
+        "groups": current_user.get("cognito:groups", []),
+    }
+
+@app.get("/admin-test")
+async def admin_test(
+    current_user: dict = Depends(require_role(["Admin"])),
+):
+    return {
+        "message": "Admin access granted",
+        "user_id": current_user.get("sub"),
+    }
 
 
 @app.get("/test-server-error")

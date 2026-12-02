@@ -17,9 +17,7 @@ class DynamoDBProjectRepository:
         return response.get("Item")
 
     async def get_all(self):
-        response = await self.table.scan(
-            FilterExpression=Attr("PK").begins_with("PROJECT#")
-        )
+        response = await self.table.scan(FilterExpression=Attr("PK").begins_with("PROJECT#"))
 
         return response.get("Items", [])
 
@@ -52,9 +50,7 @@ class DynamoDBProjectRepository:
             project_data["end_date"] = project_data["end_date"].isoformat()
 
         if "manager_user_id" in project_data:
-            project_data["GSI3PK"] = (
-                f"MANAGER#{project_data['manager_user_id']}"
-            )
+            project_data["GSI3PK"] = (f"MANAGER#{project_data['manager_user_id']}")
             project_data["GSI3SK"] = f"PROJECT#{project_id}"
 
         update_expression = "SET "
