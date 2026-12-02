@@ -64,9 +64,28 @@ async def business_rule_exception_handler(
 ):
     logger.warning("%s - %s", request.url.path, exc)
     return JSONResponse(
-        status_code=400,
+        status_code=409,
         content={"detail": str(exc) or "Business rule violation"},
     )
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(
+    request: Request, exc: Exception
+):
+    logger.exception(
+        "Unexpected error on %s",
+        request.url.path,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
+
+
+
+@app.get("/test-server-error")
+async def test_server_error():
+    raise RuntimeError("Database password or internal details")
 
 
 @app.get("/")

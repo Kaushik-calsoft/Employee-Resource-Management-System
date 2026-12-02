@@ -10,6 +10,7 @@ from ..services.allocation_service import AllocationService
 from ..services.engineer_service import EmployeeService
 from ..services.projects_service import ProjectService
 
+
 def get_dynamodb_table(request: Request):
     return request.app.state.table
 
@@ -40,12 +41,16 @@ def get_allocation_service(request: Request):
     allocation_repository = DynamoDBAllocationRepository(table)
     engineer_repository = DynamoDBEngineerRepository(table)
     project_repository = DynamoDBProjectRepository(table)
+    audit_repository = DynamoDBAuditRepository(table)
 
     return AllocationService(
         allocation_repository,
         engineer_repository,
         project_repository,
+        audit_repository,
     )
+
+
 def get_employee_service(request: Request):
     table = get_dynamodb_table(request)
 
@@ -56,6 +61,8 @@ def get_employee_service(request: Request):
         engineer_repository,
         audit_repository,
     )
+
+
 def get_project_service(request: Request):
     table = get_dynamodb_table(request)
 
@@ -63,22 +70,6 @@ def get_project_service(request: Request):
     audit_repository = DynamoDBAuditRepository(table)
 
     return ProjectService(
-        project_repository,
-        audit_repository,
-    )
-
-
-def get_allocation_service(request: Request):
-    table = get_dynamodb_table(request)
-
-    allocation_repository = DynamoDBAllocationRepository(table)
-    engineer_repository = DynamoDBEngineerRepository(table)
-    project_repository = DynamoDBProjectRepository(table)
-    audit_repository = DynamoDBAuditRepository(table)
-
-    return AllocationService(
-        allocation_repository,
-        engineer_repository,
         project_repository,
         audit_repository,
     )
