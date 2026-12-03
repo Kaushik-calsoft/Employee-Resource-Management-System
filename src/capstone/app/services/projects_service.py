@@ -1,11 +1,10 @@
 
-from ..repository.dynamo_projects_repo import DynamoDBProjectRepository
-from ..repository.dynamodb_audit_repo import DynamoDBAuditRepository
 from datetime import date, datetime, timezone
+
 from ..core.exceptions import (
     BusinessRuleError,
     ResourceNotFoundError,
-    DuplicateResourceError
+    DuplicateResourceError,
 )
 
 
@@ -14,7 +13,7 @@ class ProjectService:
         self.repository = repository
         self.audit_repository = audit_repository
 
-    async def create_project(self, project):
+    async def create_project(self, project, actor_id: str):
         project_data = project.model_dump()
 
         existing = await self.repository.get_by_id(
@@ -32,7 +31,7 @@ class ProjectService:
             "event_id": f"AUD#PROJ#{project_data['project_id']}#{now}",
             "entity_type": "Project",
             "entity_id": project_data["project_id"],
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "CREATE",
             "timestamp": now,
             "before": None,
@@ -49,7 +48,9 @@ class ProjectService:
     async def get_by_id(self, project_id: str):
         return await self.repository.get_by_id(project_id)
 
-    async def update_project(self, project_id: str, project_data):
+    async def update_project(
+        self, project_id: str, project_data, actor_id: str
+    ):
         existing = await self.repository.get_by_id(project_id)
 
         if existing is None:
@@ -84,7 +85,7 @@ class ProjectService:
             "event_id": f"AUD#PROJ#{project_id}#{now}",
             "entity_type": "Project",
             "entity_id": project_id,
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "UPDATE",
             "timestamp": now,
             "before": existing,
@@ -95,7 +96,7 @@ class ProjectService:
 
         return updated_project
 
-    async def delete_project(self, project_id: str):
+    async def delete_project(self, project_id: str, actor_id: str):
         existing = await self.repository.get_by_id(project_id)
 
         if existing is None:
@@ -109,7 +110,7 @@ class ProjectService:
             "event_id": f"AUD#PROJ#{project_id}#{now}",
             "entity_type": "Project",
             "entity_id": project_id,
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "DELETE",
             "timestamp": now,
             "before": existing,

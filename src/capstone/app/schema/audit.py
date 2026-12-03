@@ -31,13 +31,15 @@ class AuditResponse(BaseModel):
             data = dict(data)
 
             if data.get("before_summary") is None and data.get("before") is not None:
-                data["before_summary"] = json.dumps(
-                    data["before"], default=str
-                )
+                data["before_summary"] = data["before"]
 
             if data.get("after_summary") is None and data.get("after") is not None:
-                data["after_summary"] = json.dumps(
-                    data["after"], default=str
-                )
+                data["after_summary"] = data["after"]
+
+            for field in ("before_summary", "after_summary"):
+                value = data.get(field)
+
+                if isinstance(value, dict):
+                    data[field] = json.dumps(value, default=str)
 
         return data

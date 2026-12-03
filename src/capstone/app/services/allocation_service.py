@@ -1,11 +1,6 @@
 
 from datetime import date, datetime, timezone
 
-from ..repository.dynamodb_allocation_repo import DynamoDBAllocationRepository
-from ..repository.dynamodb_engineer_repo import DynamoDBEngineerRepository
-from ..repository.dynamo_projects_repo import DynamoDBProjectRepository
-from ..repository.dynamodb_audit_repo import DynamoDBAuditRepository
-
 from ..core.exceptions import (
     BusinessRuleError,
     ResourceNotFoundError,
@@ -33,7 +28,6 @@ class AllocationService:
         return await self.allocation_repository.get_by_id(allocation_id)
 
     async def validate_allocation(self, allocation_data, exclude_id=None):
-
         engineer = await self.engineer_repository.get_by_id(
             allocation_data["engineer_id"]
         )
@@ -68,7 +62,6 @@ class AllocationService:
             )
 
         if allocation_data["status"].lower() == "active":
-
             existing_allocations = (
                 await self.allocation_repository.get_by_engineer_id(
                     allocation_data["engineer_id"]
@@ -85,7 +78,6 @@ class AllocationService:
                 total_percent = allocation_data["allocation_percent"]
 
                 for existing in existing_allocations:
-
                     if existing["allocation_id"] == exclude_id:
                         continue
 
@@ -107,7 +99,7 @@ class AllocationService:
                         f"Engineer allocation exceeds 100% on {check_date}"
                     )
 
-    async def create(self, allocation):
+    async def create(self, allocation, actor_id: str):
         allocation_data = allocation.model_dump(mode="json")
 
         existing = await self.allocation_repository.get_by_id(
@@ -129,7 +121,7 @@ class AllocationService:
             "event_id": f"AUD#ALLOC#{allocation_data['allocation_id']}#{now}",
             "entity_type": "Allocation",
             "entity_id": allocation_data["allocation_id"],
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "CREATE",
             "timestamp": now,
             "before": None,
@@ -140,7 +132,9 @@ class AllocationService:
 
         return created_allocation
 
-    async def update_allocation(self, allocation_id: str, allocation_data):
+    async def update_allocation(
+        self, allocation_id: str, allocation_data, actor_id: str
+    ):
         existing = await self.allocation_repository.get_by_id(
             allocation_id
         )
@@ -174,7 +168,7 @@ class AllocationService:
             "event_id": f"AUD#ALLOC#{allocation_id}#{now}",
             "entity_type": "Allocation",
             "entity_id": allocation_id,
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "UPDATE",
             "timestamp": now,
             "before": existing,
@@ -185,7 +179,7 @@ class AllocationService:
 
         return updated_allocation
 
-    async def delete_allocation(self, allocation_id: str):
+    async def delete_allocation(self, allocation_id: str, actor_id: str):
         existing = await self.allocation_repository.get_by_id(
             allocation_id
         )
@@ -203,7 +197,7 @@ class AllocationService:
             "event_id": f"AUD#ALLOC#{allocation_id}#{now}",
             "entity_type": "Allocation",
             "entity_id": allocation_id,
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "DELETE",
             "timestamp": now,
             "before": existing,

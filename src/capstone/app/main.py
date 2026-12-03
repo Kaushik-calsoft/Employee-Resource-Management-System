@@ -1,9 +1,11 @@
 
+import time
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Security
-
+from fastapi.responses import JSONResponse
+from pathlib import Path
 from .core.dynamodb import dynamodb_lifespan
 from .core.exceptions import (
     ResourceNotFoundError,
@@ -21,20 +23,43 @@ from .core.security import get_current_user
 from .core.security import require_role
 
 
-logging.basicConfig(
-    filename="app.log",
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+LOG_FILE = Path(__file__).resolve().parents[2] / "app.log"
+
+file_handler = logging.FileHandler(
+    LOG_FILE,
+    encoding="utf-8"
+)
+file_handler.setLevel(logging.INFO)
+
+formatter = logging.Formatter(
+    "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 
-logger = logging.getLogger(__name__)
+file_handler.setFormatter(formatter)
+
+if not any(
+    isinstance(handler, logging.FileHandler)
+    for handler in logger.handlers
+):
+    logger.addHandler(file_handler)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with dynamodb_lifespan(app):
-        yield
+    logger.info("Application startup initiated")
 
+    try:
+        async with dynamodb_lifespan(app):
+            logger.info("Application started successfully")
+            yield
+    except Exception:
+        logger.exception("Application startup or runtime failure")
+        raise
+    finally:
+        logger.info("Application shutdown completed")
 
 app = FastAPI(
     lifespan=lifespan,
@@ -43,6 +68,35 @@ app = FastAPI(
         "usePkceWithAuthorizationCodeGrant": True,
     },
 )
+
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start_time = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+
+        duration = time.perf_counter() - start_time
+
+        logger.info(
+            "%s %s - Status: %s - Duration: %.3fs",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration,
+        )
+
+        return response
+
+    except Exception:
+        logger.exception(
+            "Request failed: %s %s",
+            request.method,
+            request.url.path,
+        )
+        raise
 
 
 

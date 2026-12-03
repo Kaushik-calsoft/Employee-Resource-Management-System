@@ -24,25 +24,34 @@ class DynamoDBAuditRepository:
 
         return response.get("Items", [])
 
+    
+    
     async def create(self, audit_data):
         item = {
-            **audit_data,
-            "PK": (
-                f"ENTITY#{audit_data['entity_type']}"
-                f"#{audit_data['entity_id']}"
-            ),
-            "SK": (
-                f"EVENT#{audit_data['timestamp']}"
-                f"#{audit_data['event_id']}"
-            )
+            key: value
+            for key, value in audit_data.items()
+            if key not in ("before", "after")
         }
+
+        item["before_summary"] = audit_data.get("before")
+        item["after_summary"] = audit_data.get("after")
+
+        item["PK"] = (
+            f"ENTITY#{audit_data['entity_type']}"
+            f"#{audit_data['entity_id']}"
+        )
+
+        item["SK"] = (
+            f"EVENT#{audit_data['timestamp']}"
+            f"#{audit_data['event_id']}"
+        )
 
         await self.table.put_item(
             Item=item,
             ConditionExpression=(
                 "attribute_not_exists(PK) "
                 "AND attribute_not_exists(SK)"
-            )
+            ),
         )
 
         return item

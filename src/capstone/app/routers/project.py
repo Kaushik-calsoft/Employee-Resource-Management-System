@@ -55,7 +55,10 @@ async def create_project(
             detail="You can only create projects assigned to yourself",
         )
 
-    return await service.create_project(project)
+    return await service.create_project(
+    project,
+    actor_id=current_user["sub"],
+)
 
 
 @router.get("/projects/", response_model=list[ProjectResponse])
@@ -113,7 +116,11 @@ async def update_project(
     ):
         raise HTTPException(status_code=403, detail="Cannot transfer project ownership")
 
-    return await service.update_project(project_id, project)
+    return await service.update_project(
+    project_id,
+    project,
+    actor_id=current_user["sub"],
+)
 
 
 @router.patch("/projects/{project_id}", response_model=ProjectResponse)
@@ -137,7 +144,11 @@ async def partial_update_project(
     ):
         raise HTTPException(status_code=403, detail="Cannot transfer project ownership")
 
-    return await service.update_project(project_id, project)
+    return await service.update_project(
+    project_id,
+    project,
+    actor_id=current_user["sub"],
+)
 
 
 @router.delete("/projects/{project_id}", status_code=204)
@@ -153,4 +164,7 @@ async def delete_project(
 
     check_project_access(existing, current_user)
 
-    await service.delete_project(project_id)
+    await service.delete_project(
+    project_id,
+    actor_id=current_user["sub"],
+)

@@ -158,7 +158,10 @@ async def create_allocation(
             detail="You do not have permission to create allocations",
         )
 
-    return await service.create(allocation)
+    return await service.create(
+    allocation,
+    actor_id=current_user["sub"],
+)
 
 
 @router.put("/allocation/{allocation_id}", response_model=AllocationResponse)
@@ -192,7 +195,11 @@ async def update_allocation(
             detail="You do not have permission to update allocations",
         )
 
-    return await service.update_allocation(allocation_id, allocation)
+    return await service.update_allocation(
+    allocation_id,
+    allocation,
+    actor_id=current_user["sub"],
+)
 
 
 @router.patch("/allocation/{allocation_id}", response_model=AllocationResponse)
@@ -226,7 +233,11 @@ async def partial_update(
             detail="You do not have permission to update allocations",
         )
 
-    return await service.update_allocation(allocation_id, allocation)
+    return await service.update_allocation(
+    allocation_id,
+    allocation,
+    actor_id=current_user["sub"],
+)
 
 
 @router.delete("/allocation/{allocation_id}", status_code=204)
@@ -252,4 +263,7 @@ async def delete_allocation(
             detail="You do not have permission to delete allocations",
         )
 
-    await service.delete_allocation(allocation_id)
+    await service.delete_allocation(
+    allocation_id,
+    actor_id=current_user["sub"],
+)

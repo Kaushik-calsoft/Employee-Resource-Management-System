@@ -1,8 +1,10 @@
 
-from ..repository.dynamodb_engineer_repo import DynamoDBEngineerRepository
-from ..repository.dynamodb_audit_repo import DynamoDBAuditRepository
-from ..core.exceptions import ResourceNotFoundError, DuplicateResourceError
 from datetime import datetime, timezone
+
+from ..core.exceptions import (
+    ResourceNotFoundError,
+    DuplicateResourceError,
+)
 
 
 class EmployeeService:
@@ -16,7 +18,7 @@ class EmployeeService:
     async def get_all_employees(self):
         return await self.repository.get_all()
 
-    async def create_employee(self, employee):
+    async def create_employee(self, employee, actor_id: str):
         employee_data = employee.model_dump()
 
         existing = await self.repository.get_by_id(
@@ -37,7 +39,7 @@ class EmployeeService:
             "event_id": f"AUD#ENG#{employee_data['engineer_id']}#{now}",
             "entity_type": "Engineer",
             "entity_id": employee_data["engineer_id"],
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "CREATE",
             "timestamp": now,
             "before": None,
@@ -48,7 +50,9 @@ class EmployeeService:
 
         return created_employee
 
-    async def update_employee(self, engineer_id: str, employee_data):
+    async def update_employee(
+        self, engineer_id: str, employee_data, actor_id: str
+    ):
         existing = await self.repository.get_by_id(engineer_id)
 
         if existing is None:
@@ -70,7 +74,7 @@ class EmployeeService:
             "event_id": f"AUD#ENG#{engineer_id}#{now}",
             "entity_type": "Engineer",
             "entity_id": engineer_id,
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "UPDATE",
             "timestamp": now,
             "before": existing,
@@ -81,7 +85,7 @@ class EmployeeService:
 
         return updated_employee
 
-    async def delete_employee(self, engineer_id: str):
+    async def delete_employee(self, engineer_id: str, actor_id: str):
         existing = await self.repository.get_by_id(engineer_id)
 
         if existing is None:
@@ -95,7 +99,7 @@ class EmployeeService:
             "event_id": f"AUD#ENG#{engineer_id}#{now}",
             "entity_type": "Engineer",
             "entity_id": engineer_id,
-            "actor_id": "SYSTEM",
+            "actor_id": actor_id,
             "action": "DELETE",
             "timestamp": now,
             "before": existing,

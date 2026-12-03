@@ -56,7 +56,10 @@ async def create_employee(
     require_admin(current_user)
 
     try:
-        return await service.create_employee(employee)
+        return await service.create_employee(
+    employee,
+    actor_id=current_user["sub"],
+)
     except DuplicateResourceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -111,7 +114,11 @@ async def update_employee(
     require_admin(current_user)
 
     try:
-        return await service.update_employee(employee_id, employee)
+        return await service.update_employee(
+    employee_id,
+    employee,
+    actor_id=current_user["sub"],
+)
     except ResourceNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -126,7 +133,11 @@ async def partial_update_employee(
     require_admin(current_user)
 
     try:
-        return await service.update_employee(employee_id, employee)
+        return await service.update_employee(
+    employee_id,
+    employee,
+    actor_id=current_user["sub"],
+)
     except ResourceNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -140,6 +151,9 @@ async def delete_employee(
     require_admin(current_user)
 
     try:
-        await service.delete_employee(employee_id)
+        await service.delete_employee(
+    employee_id,
+    actor_id=current_user["sub"],
+)
     except ResourceNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
