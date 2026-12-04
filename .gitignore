@@ -6,3 +6,9 @@
 __pycache__/
 *.pyc
 *.log
+.pytest_cache/
+.ruff_cache/
+project_tree*.txt
+build/
+dist/
+*.egg-info/
