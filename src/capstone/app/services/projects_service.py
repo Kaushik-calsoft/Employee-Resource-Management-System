@@ -9,9 +9,32 @@ from ..core.exceptions import (
 
 
 class ProjectService:
-    def __init__(self, repository, audit_repository):
+    def __init__(
+        self,
+        repository,
+        audit_repository,
+        manager_repository,
+    ):
         self.repository = repository
         self.audit_repository = audit_repository
+        self.manager_repository = manager_repository
+
+    async def validate_manager(self, manager_id: str):
+        if not manager_id:
+            raise BusinessRuleError(
+                "A valid Manager ID is required"
+            )
+
+        manager = await self.manager_repository.get_by_id(
+            manager_id
+        )
+
+        if manager is None:
+            raise BusinessRuleError(
+                "The assigned Manager does not exist"
+            )
+
+        return manager
 
     async def create_project(self, project, actor_id: str):
         project_data = project.model_dump()
@@ -21,14 +44,24 @@ class ProjectService:
         )
 
         if existing:
-            raise DuplicateResourceError("Project already exists")
+            raise DuplicateResourceError(
+                "Project already exists"
+            )
 
-        created_project = await self.repository.create(project_data)
+        await self.validate_manager(
+            project_data["manager_id"]
+        )
+
+        created_project = await self.repository.create(
+            project_data
+        )
 
         now = datetime.now(timezone.utc).isoformat()
 
         audit_data = {
-            "event_id": f"AUD#PROJ#{project_data['project_id']}#{now}",
+            "event_id": (
+                f"AUD#PROJ#{project_data['project_id']}#{now}"
+            ),
             "entity_type": "Project",
             "entity_id": project_data["project_id"],
             "actor_id": actor_id,
@@ -49,20 +82,41 @@ class ProjectService:
         return await self.repository.get_by_id(project_id)
 
     async def update_project(
-        self, project_id: str, project_data, actor_id: str
+        self,
+        project_id: str,
+        project_data,
+        actor_id: str,
     ):
-        existing = await self.repository.get_by_id(project_id)
+        existing = await self.repository.get_by_id(
+            project_id
+        )
 
         if existing is None:
-            raise ResourceNotFoundError("Project not found")
+            raise ResourceNotFoundError(
+                "Project not found"
+            )
 
-        updated_data = project_data.model_dump(exclude_unset=True)
+        updated_data = project_data.model_dump(
+            exclude_unset=True
+        )
 
         if not updated_data:
             return existing
 
-        start_date = updated_data.get("start_date", existing["start_date"])
-        end_date = updated_data.get("end_date", existing["end_date"])
+        if "manager_id" in updated_data:
+            await self.validate_manager(
+                updated_data["manager_id"]
+            )
+
+        start_date = updated_data.get(
+            "start_date",
+            existing["start_date"],
+        )
+
+        end_date = updated_data.get(
+            "end_date",
+            existing["end_date"],
+        )
 
         if isinstance(start_date, str):
             start_date = date.fromisoformat(start_date)
@@ -76,7 +130,8 @@ class ProjectService:
             )
 
         updated_project = await self.repository.update(
-            project_id, updated_data
+            project_id,
+            updated_data,
         )
 
         now = datetime.now(timezone.utc).isoformat()
@@ -96,13 +151,23 @@ class ProjectService:
 
         return updated_project
 
-    async def delete_project(self, project_id: str, actor_id: str):
-        existing = await self.repository.get_by_id(project_id)
+    async def delete_project(
+        self,
+        project_id: str,
+        actor_id: str,
+    ):
+        existing = await self.repository.get_by_id(
+            project_id
+        )
 
         if existing is None:
-            raise ResourceNotFoundError("Project not found")
+            raise ResourceNotFoundError(
+                "Project not found"
+            )
 
-        deleted_project = await self.repository.delete(project_id)
+        deleted_project = await self.repository.delete(
+            project_id
+        )
 
         now = datetime.now(timezone.utc).isoformat()
 

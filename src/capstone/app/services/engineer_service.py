@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from ..core.exceptions import (
     ResourceNotFoundError,
     DuplicateResourceError,
+    BusinessRuleError,
 )
+from ..core.cognito_service import create_engineer_cognito_user
 
 
 class EmployeeService:
@@ -15,8 +17,14 @@ class EmployeeService:
     async def get_employee(self, engineer_id: str):
         return await self.repository.get_by_id(engineer_id)
 
+    async def get_employee_by_cognito_user_id(self, cognito_user_id: str):
+        return await self.repository.get_by_cognito_user_id(cognito_user_id)
+
     async def get_all_employees(self):
         return await self.repository.get_all()
+
+    async def get_employees_by_department(self, department: str):
+        return await self.repository.get_by_department(department)
 
     async def create_employee(self, employee, actor_id: str):
         employee_data = employee.model_dump()
@@ -28,8 +36,15 @@ class EmployeeService:
         if existing:
             raise DuplicateResourceError("Engineer already exists")
 
-        now = datetime.now(timezone.utc).isoformat()
+        # Create Cognito account and retrieve its unique sub.
+        cognito_user_id = create_engineer_cognito_user(
+            email=employee_data["email"],
+            name=employee_data["name"],
+        )
 
+        employee_data["cognito_user_id"] = cognito_user_id
+
+        now = datetime.now(timezone.utc).isoformat()
         employee_data["created_at"] = now
         employee_data["updated_at"] = now
 
@@ -43,7 +58,7 @@ class EmployeeService:
             "action": "CREATE",
             "timestamp": now,
             "before": None,
-            "after": employee_data,
+            "after": created_employee,
         }
 
         await self.audit_repository.create(audit_data)
@@ -51,7 +66,10 @@ class EmployeeService:
         return created_employee
 
     async def update_employee(
-        self, engineer_id: str, employee_data, actor_id: str
+        self,
+        engineer_id: str,
+        employee_data,
+        actor_id: str,
     ):
         existing = await self.repository.get_by_id(engineer_id)
 
@@ -67,7 +85,8 @@ class EmployeeService:
         update_data["updated_at"] = now
 
         updated_employee = await self.repository.update(
-            engineer_id, update_data
+            engineer_id,
+            update_data,
         )
 
         audit_data = {

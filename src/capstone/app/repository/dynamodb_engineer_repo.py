@@ -1,4 +1,6 @@
-from boto3.dynamodb.conditions import Attr
+
+from boto3.dynamodb.conditions import Attr, Key
+
 
 class DynamoDBEngineerRepository:
     def __init__(self, table):
@@ -8,59 +10,163 @@ class DynamoDBEngineerRepository:
         response = await self.table.get_item(
             Key={
                 "PK": f"ENGINEER#{engineer_id}",
-                "SK": "PROFILE"
-            }
+                "SK": "PROFILE",
+            },
+            ConsistentRead=True,
         )
 
         return response.get("Item")
 
-    async def get_all(self):
-        response = await self.table.scan(
-            FilterExpression=Attr("PK").begins_with("ENGINEER#")
+    async def get_by_cognito_user_id(self, cognito_user_id: str):
+        response = await self.table.query(
+            IndexName="GSI1",
+            KeyConditionExpression=(
+                Key("GSI1PK").eq(f"COGNITO#{cognito_user_id}")
+                & Key("GSI1SK").eq("ENGINEER")
+            ),
         )
 
-        return response.get("Items", [])
-    
-    async def create(self, engineer_data):
-        item = {
-            "PK": f"ENGINEER#{engineer_data['engineer_id']}",
-            "SK": "PROFILE",
-            "GSI1PK": f"EMP#{engineer_data['employee_number']}",
-            "GSI1SK": "ENGINEER",
-            **engineer_data
-        }
+        items = response.get("Items", [])
 
-        await self.table.put_item(Item=item)
+        return items[0] if items else None
+
+    async def get_by_department(self, department: str):
+        items = []
+        last_evaluated_key = None
+
+        while True:
+            query_kwargs = {
+                "IndexName": "GSI4",
+                "KeyConditionExpression": Key("GSI4PK").eq(
+                    f"DEPARTMENT#{department}"
+                ),
+            }
+
+            if last_evaluated_key:
+                query_kwargs["ExclusiveStartKey"] = last_evaluated_key
+
+            response = await self.table.query(**query_kwargs)
+
+            items.extend(response.get("Items", []))
+
+            last_evaluated_key = response.get("LastEvaluatedKey")
+
+            if not last_evaluated_key:
+                break
+
+        return items
+
+    async def get_all(self):
+        items = []
+        last_evaluated_key = None
+
+        while True:
+            scan_kwargs = {
+                "FilterExpression": (
+                    Attr("PK").begins_with("ENGINEER#")
+                    & Attr("SK").eq("PROFILE")
+                )
+            }
+
+            if last_evaluated_key:
+                scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
+
+            response = await self.table.scan(**scan_kwargs)
+
+            items.extend(response.get("Items", []))
+
+            last_evaluated_key = response.get("LastEvaluatedKey")
+
+            if not last_evaluated_key:
+                break
+
+        return items
+
+    async def create(self, engineer_data: dict):
+        item = engineer_data.copy()
+
+        cognito_user_id = item.get("cognito_user_id")
+
+        if cognito_user_id:
+            gsi1_pk = f"COGNITO#{cognito_user_id}"
+        else:
+            gsi1_pk = f"EMP#{item['employee_number']}"
+
+        item.update({
+            "PK": f"ENGINEER#{item['engineer_id']}",
+            "SK": "PROFILE",
+            "GSI1PK": gsi1_pk,
+            "GSI1SK": "ENGINEER",
+            "GSI4PK": f"DEPARTMENT#{item['department']}",
+            "GSI4SK": f"ENGINEER#{item['engineer_id']}",
+        })
+
+        await self.table.put_item(
+            Item=item,
+            ConditionExpression=(
+                "attribute_not_exists(PK) "
+                "AND attribute_not_exists(SK)"
+            ),
+        )
 
         return item
 
     async def update(self, engineer_id: str, engineer_data: dict):
-        update_expression = "SET "
-        expression_values = {}
-        expression_names = {}
+        existing = await self.get_by_id(engineer_id)
+
+        if existing is None:
+            return None
+
+        if not engineer_data:
+            return existing
+
+        updated_data = {
+            **existing,
+            **engineer_data,
+        }
+
+        cognito_user_id = updated_data.get("cognito_user_id")
+
+        if cognito_user_id:
+            gsi1_pk = f"COGNITO#{cognito_user_id}"
+        else:
+            gsi1_pk = f"EMP#{updated_data['employee_number']}"
+
+        changes = engineer_data.copy()
+
+        changes["GSI1PK"] = gsi1_pk
+        changes["GSI1SK"] = "ENGINEER"
+        changes["GSI4PK"] = (
+            f"DEPARTMENT#{updated_data['department']}"
+        )
+        changes["GSI4SK"] = f"ENGINEER#{engineer_id}"
 
         updates = []
+        expression_names = {}
+        expression_values = {}
 
-        for key, value in engineer_data.items():
+        for key, value in changes.items():
             attribute_name = f"#{key}"
             attribute_value = f":{key}"
 
             updates.append(f"{attribute_name} = {attribute_value}")
+
             expression_names[attribute_name] = key
             expression_values[attribute_value] = value
-
-        update_expression += ", ".join(updates)
 
         response = await self.table.update_item(
             Key={
                 "PK": f"ENGINEER#{engineer_id}",
-                "SK": "PROFILE"
+                "SK": "PROFILE",
             },
-            ConditionExpression="attribute_exists(PK) AND attribute_exists(SK)",
-            UpdateExpression=update_expression,
+            ConditionExpression=(
+                "attribute_exists(PK) "
+                "AND attribute_exists(SK)"
+            ),
+            UpdateExpression="SET " + ", ".join(updates),
             ExpressionAttributeNames=expression_names,
             ExpressionAttributeValues=expression_values,
-            ReturnValues="ALL_NEW"
+            ReturnValues="ALL_NEW",
         )
 
         return response.get("Attributes")
@@ -69,11 +175,13 @@ class DynamoDBEngineerRepository:
         response = await self.table.delete_item(
             Key={
                 "PK": f"ENGINEER#{engineer_id}",
-                "SK": "PROFILE"
+                "SK": "PROFILE",
             },
-            ReturnValues="ALL_OLD"
+            ConditionExpression=(
+                "attribute_exists(PK) "
+                "AND attribute_exists(SK)"
+            ),
+            ReturnValues="ALL_OLD",
         )
 
         return response.get("Attributes")
-
-    
