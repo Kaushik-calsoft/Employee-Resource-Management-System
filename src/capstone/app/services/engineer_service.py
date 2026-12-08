@@ -23,6 +23,9 @@ class EmployeeService:
     async def get_all_employees(self):
         return await self.repository.get_all()
 
+    async def get_employees_by_department(self, department: str):
+        return await self.repository.get_by_department(department)
+
     async def create_employee(self, employee, actor_id: str):
         employee_data = employee.model_dump()
 

@@ -165,3 +165,16 @@ async def delete_employee(
     )
 
     return None
+
+@router.get(
+    "/employees/department/{department}",
+    response_model=list[EmployeeResponse],
+)
+async def get_employees_by_department(
+    department: str,
+    service: EmployeeService = Depends(get_employee_service),
+    current_user: dict = Depends(get_current_user),
+):
+    require_admin(current_user)
+
+    return await service.get_employees_by_department(department)

@@ -30,6 +30,32 @@ class DynamoDBEngineerRepository:
 
         return items[0] if items else None
 
+    async def get_by_department(self, department: str):
+        items = []
+        last_evaluated_key = None
+
+        while True:
+            query_kwargs = {
+                "IndexName": "GSI4",
+                "KeyConditionExpression": Key("GSI4PK").eq(
+                    f"DEPARTMENT#{department}"
+                ),
+            }
+
+            if last_evaluated_key:
+                query_kwargs["ExclusiveStartKey"] = last_evaluated_key
+
+            response = await self.table.query(**query_kwargs)
+
+            items.extend(response.get("Items", []))
+
+            last_evaluated_key = response.get("LastEvaluatedKey")
+
+            if not last_evaluated_key:
+                break
+
+        return items
+
     async def get_all(self):
         items = []
         last_evaluated_key = None
@@ -71,6 +97,8 @@ class DynamoDBEngineerRepository:
             "SK": "PROFILE",
             "GSI1PK": gsi1_pk,
             "GSI1SK": "ENGINEER",
+            "GSI4PK": f"DEPARTMENT#{item['department']}",
+            "GSI4SK": f"ENGINEER#{item['engineer_id']}",
         })
 
         await self.table.put_item(
@@ -83,11 +111,7 @@ class DynamoDBEngineerRepository:
 
         return item
 
-    async def update(
-        self,
-        engineer_id: str,
-        engineer_data: dict,
-    ):
+    async def update(self, engineer_id: str, engineer_data: dict):
         existing = await self.get_by_id(engineer_id)
 
         if existing is None:
@@ -109,8 +133,13 @@ class DynamoDBEngineerRepository:
             gsi1_pk = f"EMP#{updated_data['employee_number']}"
 
         changes = engineer_data.copy()
+
         changes["GSI1PK"] = gsi1_pk
         changes["GSI1SK"] = "ENGINEER"
+        changes["GSI4PK"] = (
+            f"DEPARTMENT#{updated_data['department']}"
+        )
+        changes["GSI4SK"] = f"ENGINEER#{engineer_id}"
 
         updates = []
         expression_names = {}
@@ -120,9 +149,7 @@ class DynamoDBEngineerRepository:
             attribute_name = f"#{key}"
             attribute_value = f":{key}"
 
-            updates.append(
-                f"{attribute_name} = {attribute_value}"
-            )
+            updates.append(f"{attribute_name} = {attribute_value}")
 
             expression_names[attribute_name] = key
             expression_values[attribute_value] = value
