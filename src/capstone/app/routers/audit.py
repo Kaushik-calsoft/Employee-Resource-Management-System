@@ -1,9 +1,10 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from ..schema.audit import AuditResponse
 from ..core.dependencies import get_audit_repository
 from ..core.security import require_role
+from ..core.exceptions import ResourceNotFoundError
 from ..services.audit_service import AuditService
 
 
@@ -37,9 +38,6 @@ async def get_by_id(
     audit = await service.get_by_id(event_id)
 
     if audit is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Audit not found",
-        )
+        raise ResourceNotFoundError("Audit not found")
 
     return audit

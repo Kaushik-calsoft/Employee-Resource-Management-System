@@ -2,25 +2,24 @@
 import time
 import logging
 from contextlib import asynccontextmanager
-
-from fastapi import FastAPI, Request, Security
-from fastapi.responses import JSONResponse
 from pathlib import Path
+
+from fastapi import FastAPI, Request, Depends
+from fastapi.responses import JSONResponse
+
 from .core.dynamodb import dynamodb_lifespan
 from .core.exceptions import (
     ResourceNotFoundError,
     DuplicateResourceError,
     BusinessRuleError,
 )
+from .core.security import get_current_user, require_role
 
 from .routers.engineer import router as employee_router
 from .routers.project import router as project_router
 from .routers.allocation import router as allocation_router
 from .routers.audit import router as audit_router
-
-from fastapi import FastAPI, Request, Depends
-from .core.security import get_current_user
-from .core.security import require_role
+from .routers.manager import router as manager_router
 
 
 logger = logging.getLogger(__name__)
@@ -30,7 +29,7 @@ LOG_FILE = Path(__file__).resolve().parents[2] / "app.log"
 
 file_handler = logging.FileHandler(
     LOG_FILE,
-    encoding="utf-8"
+    encoding="utf-8",
 )
 file_handler.setLevel(logging.INFO)
 
@@ -55,11 +54,14 @@ async def lifespan(app: FastAPI):
         async with dynamodb_lifespan(app):
             logger.info("Application started successfully")
             yield
+
     except Exception:
         logger.exception("Application startup or runtime failure")
         raise
+
     finally:
         logger.info("Application shutdown completed")
+
 
 app = FastAPI(
     lifespan=lifespan,
@@ -68,8 +70,6 @@ app = FastAPI(
         "usePkceWithAuthorizationCodeGrant": True,
     },
 )
-
-
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -98,62 +98,78 @@ async def log_requests(request: Request, call_next):
         )
         raise
 
-
-
 @app.exception_handler(ResourceNotFoundError)
 async def not_found_exception_handler(
-    request: Request, exc: ResourceNotFoundError
+    request: Request,
+    exc: ResourceNotFoundError,
 ):
     logger.warning("%s - %s", request.url.path, exc)
+
     return JSONResponse(
         status_code=404,
-        content={"detail": str(exc) or "Resource not found"},
+        content={
+            "detail": str(exc) or "Resource not found"
+        },
     )
 
 
 @app.exception_handler(DuplicateResourceError)
 async def duplicate_exception_handler(
-    request: Request, exc: DuplicateResourceError
+    request: Request,
+    exc: DuplicateResourceError,
 ):
     logger.warning("%s - %s", request.url.path, exc)
+
     return JSONResponse(
         status_code=409,
-        content={"detail": str(exc) or "Resource already exists"},
+        content={
+            "detail": str(exc) or "Resource already exists"
+        },
     )
 
 
 @app.exception_handler(BusinessRuleError)
 async def business_rule_exception_handler(
-    request: Request, exc: BusinessRuleError
+    request: Request,
+    exc: BusinessRuleError,
 ):
     logger.warning("%s - %s", request.url.path, exc)
+
     return JSONResponse(
-        status_code=409,
-        content={"detail": str(exc) or "Business rule violation"},
+        status_code=exc.status_code,
+        content={
+            "detail": str(exc) or "Business rule violation"
+        },
     )
+
 
 @app.exception_handler(Exception)
 async def unexpected_exception_handler(
-    request: Request, exc: Exception
+    request: Request,
+    exc: Exception,
 ):
     logger.exception(
         "Unexpected error on %s",
         request.url.path,
     )
+
     return JSONResponse(
         status_code=500,
-        content={"detail": "Internal server error"},
+        content={
+            "detail": "Internal server error"
+        },
     )
 
 @app.get("/auth-test")
 async def auth_test(
-    current_user: dict = Depends(get_current_user)):
+    current_user: dict = Depends(get_current_user),
+):
     return {
         "message": "JWT verified successfully",
         "user_id": current_user.get("sub"),
-        "role": current_user.get("role"),
         "groups": current_user.get("cognito:groups", []),
     }
+
 
 @app.get("/admin-test")
 async def admin_test(
@@ -164,18 +180,20 @@ async def admin_test(
         "user_id": current_user.get("sub"),
     }
 
-
 @app.get("/test-server-error")
 async def test_server_error():
-    raise RuntimeError("Database password or internal details")
-
+    raise RuntimeError(
+        "Database password or internal details"
+    )
 
 @app.get("/")
 async def root():
-    return {"message": "Hello World"}
-
+    return {
+        "message": "Hello World"
+    }
 
 app.include_router(employee_router)
 app.include_router(project_router)
 app.include_router(allocation_router)
 app.include_router(audit_router)
+app.include_router(manager_router)

@@ -1,3 +1,4 @@
+
 from boto3.dynamodb.conditions import Attr
 
 
@@ -6,27 +7,58 @@ class DynamoDBAuditRepository:
         self.table = table
 
     async def get_by_id(self, event_id: str):
-        response = await self.table.scan(
-            FilterExpression=Attr("event_id").eq(event_id)
-        )
+        items = []
+        last_evaluated_key = None
 
-        items = response.get("Items", [])
+        while True:
+            scan_kwargs = {
+                "FilterExpression": Attr("event_id").eq(event_id)
+            }
 
-        return items[0] if items else None
+            if last_evaluated_key:
+                scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
+
+            response = await self.table.scan(**scan_kwargs)
+
+            items.extend(response.get("Items", []))
+
+            if items:
+                return items[0]
+
+            last_evaluated_key = response.get("LastEvaluatedKey")
+
+            if not last_evaluated_key:
+                break
+
+        return None
 
     async def get_all(self):
-        response = await self.table.scan(
-            FilterExpression=(
-                Attr("PK").begins_with("ENTITY#")
-                & Attr("SK").begins_with("EVENT#")
-            )
-        )
+        items = []
+        last_evaluated_key = None
 
-        return response.get("Items", [])
+        while True:
+            scan_kwargs = {
+                "FilterExpression": (
+                    Attr("PK").begins_with("ENTITY#")
+                    & Attr("SK").begins_with("EVENT#")
+                )
+            }
 
-    
-    
-    async def create(self, audit_data):
+            if last_evaluated_key:
+                scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
+
+            response = await self.table.scan(**scan_kwargs)
+
+            items.extend(response.get("Items", []))
+
+            last_evaluated_key = response.get("LastEvaluatedKey")
+
+            if not last_evaluated_key:
+                break
+
+        return items
+
+    async def create(self, audit_data: dict):
         item = {
             key: value
             for key, value in audit_data.items()

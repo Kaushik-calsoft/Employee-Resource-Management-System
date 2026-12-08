@@ -1,9 +1,13 @@
+
 from contextlib import asynccontextmanager
-import aioboto3
-from dotenv import load_dotenv
 from pathlib import Path
 
-env_path = Path(__file__).resolve().parent.parent / ".env"
+import aioboto3
+from dotenv import load_dotenv
+
+
+# Project root: Employee-Resource-Management-System
+env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(env_path)
 
 
@@ -13,10 +17,13 @@ async def dynamodb_lifespan(app):
 
     async with session.resource(
         "dynamodb",
-        region_name="ap-south-1"
+        region_name="ap-south-1",
     ) as dynamodb:
 
         app.state.dynamodb = dynamodb
-        app.state.table = await dynamodb.Table("EmployeeResourceManagement")
+
+        app.state.table = await dynamodb.Table(
+            "EmployeeResourceManagement"
+        )
 
         yield
