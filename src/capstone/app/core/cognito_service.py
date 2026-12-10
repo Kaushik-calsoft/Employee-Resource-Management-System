@@ -22,6 +22,10 @@ def create_engineer_cognito_user(email: str, name: str):
     if not temporary_password:
         raise ValueError("ENGINEER_TEMP_PASSWORD is not configured")
 
+    print(
+    f"ENGINEER_TEMP_PASSWORD available: {bool(temporary_password)}"
+)
+
     response = cognito_client.admin_create_user(
         UserPoolId=COGNITO_USER_POOL_ID,
         Username=email,
