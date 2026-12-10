@@ -1,4 +1,5 @@
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -6,9 +7,17 @@ import aioboto3
 from dotenv import load_dotenv
 
 
-# Project root: Employee-Resource-Management-System
+# Load .env for local development.
+# In ECS, configuration comes from environment variables.
 env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(env_path)
+
+AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
+
+DYNAMODB_TABLE_NAME = os.getenv(
+    "DYNAMODB_TABLE_NAME",
+    "EmployeeResourceManagement",
+)
 
 
 @asynccontextmanager
@@ -17,13 +26,13 @@ async def dynamodb_lifespan(app):
 
     async with session.resource(
         "dynamodb",
-        region_name="ap-south-1",
+        region_name=AWS_REGION,
     ) as dynamodb:
 
         app.state.dynamodb = dynamodb
 
         app.state.table = await dynamodb.Table(
-            "EmployeeResourceManagement"
+            DYNAMODB_TABLE_NAME
         )
 
         yield
