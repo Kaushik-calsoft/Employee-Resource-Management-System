@@ -1,6 +1,6 @@
 
 from boto3.dynamodb.conditions import Attr, Key
-from boto3.dynamodb.types import TypeSerializer
+from botocore.exceptions import ClientError
 
 
 class DynamoDBAllocationRepository:
@@ -8,20 +8,20 @@ class DynamoDBAllocationRepository:
         self.table = table
         self.client = table.meta.client
         self.table_name = table.name
-        self.serializer = TypeSerializer()
 
     # ---------------------------------------------------------
     # COMMON HELPERS
     # ---------------------------------------------------------
 
-    def _serialize(self, value):
-        return self.serializer.serialize(value)
-
     def _serialize_item(self, item: dict):
-        return {
-            key: self._serialize(value)
-            for key, value in item.items()
-        }
+        """
+        Keep native Python values.
+
+        The DynamoDB resource client already has high-level
+        serialization transformations registered. Manually
+        serializing these values would serialize them twice.
+        """
+        return dict(item)
 
     def _build_allocation_item(self, allocation_data: dict):
         allocation_id = allocation_data["allocation_id"]
@@ -43,17 +43,6 @@ class DynamoDBAllocationRepository:
         }
 
     def _build_engineer_allocation_item(self, allocation_data: dict):
-        """
-        Build an internal allocation record under the Engineer partition.
-
-        This record allows strongly consistent allocation queries
-        without adding another GSI.
-        """
-        allocation_id = allocation_data["allocation_id"]
-        engineer_id = allocation_data["engineer_id"]
-        start_date = allocation_data["start_date"]
-
-        # Do not copy canonical keys or GSI attributes.
         item = {
             key: value
             for key, value in allocation_data.items()
@@ -68,8 +57,11 @@ class DynamoDBAllocationRepository:
         }
 
         item.update({
-            "PK": f"ENGINEER#{engineer_id}",
-            "SK": f"ALLOCATION#{start_date}#{allocation_id}",
+            "PK": f"ENGINEER#{allocation_data['engineer_id']}",
+            "SK": (
+                f"ALLOCATION#{allocation_data['start_date']}"
+                f"#{allocation_data['allocation_id']}"
+            ),
         })
 
         return item
@@ -79,21 +71,15 @@ class DynamoDBAllocationRepository:
         engineer_id: str,
         expected_version: int,
     ):
-        """
-        Conditionally increment an Engineer's allocation version.
-
-        Existing Engineer records without allocation_version
-        are treated as version 0.
-        """
         next_version = expected_version + 1
 
         return {
             "Update": {
                 "TableName": self.table_name,
-                "Key": self._serialize_item({
+                "Key": {
                     "PK": f"ENGINEER#{engineer_id}",
                     "SK": "PROFILE",
-                }),
+                },
                 "ConditionExpression": (
                     "attribute_exists(PK) "
                     "AND attribute_exists(SK) "
@@ -104,10 +90,10 @@ class DynamoDBAllocationRepository:
                 "ExpressionAttributeNames": {
                     "#version": "allocation_version",
                 },
-                "ExpressionAttributeValues": self._serialize_item({
+                "ExpressionAttributeValues": {
                     ":expected": expected_version,
                     ":next": next_version,
-                }),
+                },
             }
         }
 
@@ -135,6 +121,73 @@ class DynamoDBAllocationRepository:
         }
 
     # ---------------------------------------------------------
+    # TRANSACTION EXECUTION
+    # ---------------------------------------------------------
+
+    async def _execute_transaction(self, transaction_items):
+
+        print("\n========== TRANSACTION DIAGNOSTICS ==========")
+        print("TABLE NAME:", self.table_name)
+        print("CLIENT REGION:", self.client.meta.region_name)
+        print("TRANSACTION OPERATION COUNT:", len(transaction_items))
+
+        first_action = transaction_items[0]
+
+        print("\nFIRST TRANSACTION ACTION:")
+        print(first_action)
+
+        try:
+            update_action = first_action["Update"]
+            diagnostic_key = update_action["Key"]
+
+            print("\nLOW-LEVEL CLIENT GET_ITEM KEY:")
+            print(diagnostic_key)
+
+            result = await self.client.get_item(
+                TableName=self.table_name,
+                Key=diagnostic_key,
+                ConsistentRead=True,
+            )
+
+            print("\nGET_ITEM RESULT:")
+            print(result)
+
+            print(
+                "\nENGINEER PROFILE FOUND:",
+                "Item" in result,
+            )
+
+        except (ClientError, KeyError, TypeError) as diagnostic_error:
+            print("\nGET_ITEM DIAGNOSTIC FAILED:")
+
+            if isinstance(diagnostic_error, ClientError):
+                print(diagnostic_error.response.get("Error"))
+            else:
+                print(repr(diagnostic_error))
+
+        print("=============================================\n")
+
+        try:
+            await self.client.transact_write_items(
+                TransactItems=transaction_items,
+            )
+
+        except ClientError as error:
+            print("\n========== DYNAMODB TRANSACTION ERROR ==========")
+            print("Error details:")
+            print(error.response.get("Error"))
+
+            print("\nCancellation reasons:")
+            print(error.response.get("CancellationReasons"))
+
+            print("\nTransaction operation count:")
+            print(len(transaction_items))
+
+            print("================================================\n")
+
+            raise
+
+    # ---------------------------------------------------------
     # READ OPERATIONS
     # ---------------------------------------------------------
 
@@ -150,11 +203,6 @@ class DynamoDBAllocationRepository:
         return response.get("Item")
 
     async def get_by_engineer_id(self, engineer_id: str):
-        """
-        Existing GSI1 query.
-
-        Retained for existing read operations.
-        """
         items = []
 
         query_params = {
@@ -166,7 +214,6 @@ class DynamoDBAllocationRepository:
 
         while True:
             response = await self.table.query(**query_params)
-
             items.extend(response.get("Items", []))
 
             last_key = response.get("LastEvaluatedKey")
@@ -179,11 +226,6 @@ class DynamoDBAllocationRepository:
         return items
 
     async def get_by_engineer_id_consistent(self, engineer_id: str):
-        """
-        Query internal allocation records directly from the base table.
-
-        Unlike GSI1, this query supports strongly consistent reads.
-        """
         items = []
 
         query_params = {
@@ -196,7 +238,6 @@ class DynamoDBAllocationRepository:
 
         while True:
             response = await self.table.query(**query_params)
-
             items.extend(response.get("Items", []))
 
             last_key = response.get("LastEvaluatedKey")
@@ -220,7 +261,6 @@ class DynamoDBAllocationRepository:
 
         while True:
             response = await self.table.query(**query_params)
-
             items.extend(response.get("Items", []))
 
             last_key = response.get("LastEvaluatedKey")
@@ -236,14 +276,11 @@ class DynamoDBAllocationRepository:
         items = []
 
         scan_params = {
-            "FilterExpression": Attr("PK").begins_with(
-                "ALLOCATION#"
-            )
+            "FilterExpression": Attr("PK").begins_with("ALLOCATION#")
         }
 
         while True:
             response = await self.table.scan(**scan_params)
-
             items.extend(response.get("Items", []))
 
             last_key = response.get("LastEvaluatedKey")
@@ -264,12 +301,6 @@ class DynamoDBAllocationRepository:
         allocation_data: dict,
         engineer_version: int,
     ):
-        """
-        Atomically:
-        1. Increment Engineer allocation version.
-        2. Create canonical allocation record.
-        3. Create Engineer-partition allocation record.
-        """
         canonical_item = self._build_allocation_item(
             allocation_data
         )
@@ -295,9 +326,7 @@ class DynamoDBAllocationRepository:
             ),
         ]
 
-        await self.client.transact_write_items(
-            TransactItems=transaction_items,
-        )
+        await self._execute_transaction(transaction_items)
 
         return canonical_item
 
@@ -311,18 +340,6 @@ class DynamoDBAllocationRepository:
         allocation_data: dict,
         expected_versions: dict,
     ):
-        """
-        Atomically:
-        1. Increment affected Engineer versions.
-        2. Update canonical allocation record.
-        3. Maintain the Engineer-partition allocation record.
-
-        expected_versions example:
-        {
-            "ENG-001": 3,
-            "ENG-002": 5
-        }
-        """
         existing = await self.get_by_id(allocation_id)
 
         if existing is None:
@@ -355,7 +372,6 @@ class DynamoDBAllocationRepository:
         )
 
         old_engineer_id = existing["engineer_id"]
-        new_engineer_id = updated_data["engineer_id"]
 
         old_mirror_key = {
             "PK": f"ENGINEER#{old_engineer_id}",
@@ -376,7 +392,6 @@ class DynamoDBAllocationRepository:
 
         transaction_items = []
 
-        # Increment each affected Engineer's version.
         for engineer_id in sorted(expected_versions):
             transaction_items.append(
                 self._version_update_action(
@@ -385,7 +400,6 @@ class DynamoDBAllocationRepository:
                 )
             )
 
-        # Replace the canonical allocation record.
         transaction_items.append(
             self._put_action(
                 updated_data,
@@ -394,20 +408,16 @@ class DynamoDBAllocationRepository:
             )
         )
 
-        # If the mirror key changed, remove the old mirror.
         if old_mirror_key != new_mirror_key:
             transaction_items.append(
                 self._delete_action(old_mirror_key)
             )
 
-        # Create or replace the new mirror.
         transaction_items.append(
             self._put_action(new_mirror_item)
         )
 
-        await self.client.transact_write_items(
-            TransactItems=transaction_items,
-        )
+        await self._execute_transaction(transaction_items)
 
         return updated_data
 
@@ -420,12 +430,6 @@ class DynamoDBAllocationRepository:
         allocation_id: str,
         engineer_version: int,
     ):
-        """
-        Atomically:
-        1. Increment Engineer allocation version.
-        2. Delete canonical allocation.
-        3. Delete Engineer-partition allocation record.
-        """
         existing = await self.get_by_id(allocation_id)
 
         if existing is None:
@@ -449,31 +453,25 @@ class DynamoDBAllocationRepository:
             {
                 "Delete": {
                     "TableName": self.table_name,
-                    "Key": self._serialize_item({
+                    "Key": {
                         "PK": f"ALLOCATION#{allocation_id}",
                         "SK": "PROFILE",
-                    }),
+                    },
                     "ConditionExpression": (
                         "attribute_exists(PK) "
                         "AND attribute_exists(SK)"
                     ),
                 }
             },
-            # Deleting a missing mirror is allowed. This also
-            # supports allocations created before mirror records.
             self._delete_action(mirror_key),
         ]
 
-        await self.client.transact_write_items(
-            TransactItems=transaction_items,
-        )
+        await self._execute_transaction(transaction_items)
 
         return existing
 
     # ---------------------------------------------------------
-    # ORIGINAL NON-TRANSACTIONAL CRUD METHODS
-    # Retained for compatibility. The service must switch to
-    # the transactional methods for concurrency protection.
+    # NON-TRANSACTIONAL CRUD METHODS
     # ---------------------------------------------------------
 
     async def create(self, allocation_data: dict):
