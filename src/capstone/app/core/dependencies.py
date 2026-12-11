@@ -51,10 +51,10 @@ def get_allocation_service(request: Request):
     audit_repository = DynamoDBAuditRepository(table)
 
     return AllocationService(
-        allocation_repository,
-        engineer_repository,
-        project_repository,
-        audit_repository,
+        allocation_repository=allocation_repository,
+        project_repository=project_repository,
+        engineer_repository=engineer_repository,
+        audit_repository=audit_repository,
     )
 
 
