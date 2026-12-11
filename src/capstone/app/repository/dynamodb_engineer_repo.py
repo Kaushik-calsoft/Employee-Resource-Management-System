@@ -85,6 +85,9 @@ class DynamoDBEngineerRepository:
     async def create(self, engineer_data: dict):
         item = engineer_data.copy()
 
+        # Initialize allocation concurrency version
+        item["allocation_version"] = 0
+
         cognito_user_id = item.get("cognito_user_id")
 
         if cognito_user_id:

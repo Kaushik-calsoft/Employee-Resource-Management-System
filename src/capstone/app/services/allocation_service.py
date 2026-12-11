@@ -1,5 +1,8 @@
 
+import asyncio
 from datetime import date, datetime, timezone
+
+from botocore.exceptions import ClientError
 
 from ..core.exceptions import (
     BusinessRuleError,
@@ -9,17 +12,23 @@ from ..core.exceptions import (
 
 
 class AllocationService:
+    MAX_TRANSACTION_RETRIES = 3
+
     def __init__(
         self,
         allocation_repository,
-        engineer_repository,
         project_repository,
+        engineer_repository,
         audit_repository,
     ):
         self.allocation_repository = allocation_repository
         self.project_repository = project_repository
         self.engineer_repository = engineer_repository
         self.audit_repository = audit_repository
+
+    # ---------------------------------------------------------
+    # READ OPERATIONS
+    # ---------------------------------------------------------
 
     async def get_all(self):
         return await self.allocation_repository.get_all()
@@ -29,14 +38,93 @@ class AllocationService:
             allocation_id
         )
 
+    # ---------------------------------------------------------
+    # CONCURRENCY HELPERS
+    # ---------------------------------------------------------
+
+    async def _get_engineer_version(self, engineer_id: str):
+        """
+        Read the Engineer profile using the repository's
+        strongly consistent get_by_id method.
+
+        Existing records without allocation_version use version 0.
+        """
+        engineer = await self.engineer_repository.get_by_id(
+            engineer_id
+        )
+
+        if engineer is None:
+            raise ResourceNotFoundError("Engineer not found")
+
+        version = int(engineer.get("allocation_version", 0))
+
+        return engineer, version
+
+    async def _get_engineer_versions(self, engineer_ids):
+        """
+        Read versions for all affected Engineers.
+
+        Sorting gives a consistent read order when an allocation
+        is moved between Engineers.
+        """
+        versions = {}
+        engineers = {}
+
+        for engineer_id in sorted(set(engineer_ids)):
+            engineer, version = await self._get_engineer_version(
+                engineer_id
+            )
+
+            engineers[engineer_id] = engineer
+            versions[engineer_id] = version
+
+        return engineers, versions
+
+    async def _get_consistent_engineer_allocations(
+        self,
+        engineer_id: str,
+    ):
+        """
+        Read allocations from the Engineer partition using
+        a strongly consistent base-table query.
+        """
+        return (
+            await self.allocation_repository
+            .get_by_engineer_id_consistent(engineer_id)
+        )
+
+    @staticmethod
+    def _is_retryable_transaction_error(error: ClientError):
+        """
+        Identify DynamoDB transaction conflicts or cancellations.
+
+        A cancelled transaction makes no partial changes.
+        The caller must reload the data and validate again.
+        """
+        error_code = error.response.get(
+            "Error", {}
+        ).get("Code")
+
+        return error_code in {
+            "TransactionCanceledException",
+            "TransactionConflictException",
+        }
+
+    # ---------------------------------------------------------
+    # ALLOCATION VALIDATION
+    # ---------------------------------------------------------
+
     async def validate_allocation(
         self,
         allocation_data,
         exclude_id=None,
+        engineer=None,
+        existing_allocations=None,
     ):
-        engineer = await self.engineer_repository.get_by_id(
-            allocation_data["engineer_id"]
-        )
+        if engineer is None:
+            engineer = await self.engineer_repository.get_by_id(
+                allocation_data["engineer_id"]
+            )
 
         if engineer is None:
             raise ResourceNotFoundError("Engineer not found")
@@ -48,7 +136,8 @@ class AllocationService:
         if not engineer["active"]:
             if exclude_id is None or is_active_allocation:
                 raise BusinessRuleError(
-                    "Inactive engineer cannot receive or retain active allocations"
+                    "Inactive engineer cannot receive or retain "
+                    "active allocations"
                 )
 
         allocation_percent = allocation_data["allocation_percent"]
@@ -93,14 +182,13 @@ class AllocationService:
             )
 
         if is_active_allocation:
-            # Read existing canonical allocation records.
-            existing_allocations = (
-                await self.allocation_repository.get_by_engineer_id(
-                    allocation_data["engineer_id"]
+            if existing_allocations is None:
+                existing_allocations = (
+                    await self._get_consistent_engineer_allocations(
+                        allocation_data["engineer_id"]
+                    )
                 )
-            )
 
-            # Check every date, including start and end dates.
             for current_date in range(
                 (allocation_end - allocation_start).days + 1
             ):
@@ -125,54 +213,117 @@ class AllocationService:
                     )
 
                     if existing_start <= check_date <= existing_end:
-                        total_percent += existing["allocation_percent"]
+                        total_percent += existing[
+                            "allocation_percent"
+                        ]
 
                 if total_percent > 100:
                     raise BusinessRuleError(
-                        f"Engineer allocation exceeds 100% on {check_date}"
+                        f"Engineer allocation exceeds 100% "
+                        f"on {check_date}"
                     )
 
-    # CREATE ALLOCATION
-    async def create(self, allocation, actor_id: str):
-        allocation_data = allocation.model_dump(mode="json")
+    # ---------------------------------------------------------
+    # AUDIT HELPER
+    # ---------------------------------------------------------
 
-        existing = await self.allocation_repository.get_by_id(
-            allocation_data["allocation_id"]
-        )
-
-        if existing:
-            raise DuplicateResourceError(
-                "Allocation already exists"
-            )
-
-        await self.validate_allocation(allocation_data)
-
-        created_allocation = (
-            await self.allocation_repository.create(
-                allocation_data
-            )
-        )
-
+    async def _create_audit_event(
+        self,
+        allocation_id: str,
+        actor_id: str,
+        action: str,
+        before,
+        after,
+    ):
         now = datetime.now(timezone.utc).isoformat()
 
         audit_data = {
-            "event_id": (
-                f"AUD#ALLOC#{allocation_data['allocation_id']}#{now}"
-            ),
+            "event_id": f"AUD#ALLOC#{allocation_id}#{now}",
             "entity_type": "Allocation",
-            "entity_id": allocation_data["allocation_id"],
+            "entity_id": allocation_id,
             "actor_id": actor_id,
-            "action": "CREATE",
+            "action": action,
             "timestamp": now,
-            "before": None,
-            "after": created_allocation,
+            "before": before,
+            "after": after,
         }
 
         await self.audit_repository.create(audit_data)
 
-        return created_allocation
+    # ---------------------------------------------------------
+    # CREATE ALLOCATION
+    # ---------------------------------------------------------
 
+    async def create(self, allocation, actor_id: str):
+        allocation_data = allocation.model_dump(
+            mode="json"
+        )
+
+        for attempt in range(self.MAX_TRANSACTION_RETRIES):
+            existing = await self.allocation_repository.get_by_id(
+                allocation_data["allocation_id"]
+            )
+
+            if existing:
+                raise DuplicateResourceError(
+                    "Allocation already exists"
+                )
+
+            engineer, version = await self._get_engineer_version(
+                allocation_data["engineer_id"]
+            )
+
+            existing_allocations = (
+                await self._get_consistent_engineer_allocations(
+                    allocation_data["engineer_id"]
+                )
+            )
+
+            await self.validate_allocation(
+                allocation_data,
+                engineer=engineer,
+                existing_allocations=existing_allocations,
+            )
+
+            try:
+                created_allocation = (
+                    await self.allocation_repository.create_transactional(
+                        allocation_data,
+                        engineer_version=version,
+                    )
+                )
+
+                # Audit only after the transaction succeeds.
+                await self._create_audit_event(
+                    allocation_id=allocation_data["allocation_id"],
+                    actor_id=actor_id,
+                    action="CREATE",
+                    before=None,
+                    after=created_allocation,
+                )
+
+                return created_allocation
+
+            except ClientError as error:
+                if not self._is_retryable_transaction_error(error):
+                    raise
+
+                if attempt == self.MAX_TRANSACTION_RETRIES - 1:
+                    raise BusinessRuleError(
+                        "Allocation changed concurrently. "
+                        "Please retry the request."
+                    ) from error
+
+                await asyncio.sleep(0.05 * (attempt + 1))
+
+        raise BusinessRuleError(
+            "Unable to create allocation due to concurrent changes"
+        )
+
+    # ---------------------------------------------------------
     # UPDATE ALLOCATION
+    # ---------------------------------------------------------
+
     async def update_allocation(
         self,
         allocation_id: str,
@@ -184,88 +335,149 @@ class AllocationService:
             mode="json",
         )
 
-        existing = await self.allocation_repository.get_by_id(
-            allocation_id
-        )
-
-        if existing is None:
-            raise ResourceNotFoundError("Allocation not found")
-
         if not update_data:
+            existing = await self.allocation_repository.get_by_id(
+                allocation_id
+            )
+
+            if existing is None:
+                raise ResourceNotFoundError("Allocation not found")
+
             return existing
 
-        combined_data = {
-            **existing,
-            **update_data,
-        }
-
-        await self.validate_allocation(
-            combined_data,
-            exclude_id=allocation_id,
-        )
-
-        updated_allocation = (
-            await self.allocation_repository.update(
-                allocation_id,
-                update_data,
+        for attempt in range(self.MAX_TRANSACTION_RETRIES):
+            existing = await self.allocation_repository.get_by_id(
+                allocation_id
             )
+
+            if existing is None:
+                raise ResourceNotFoundError("Allocation not found")
+
+            combined_data = {
+                **existing,
+                **update_data,
+            }
+
+            old_engineer_id = existing["engineer_id"]
+            new_engineer_id = combined_data["engineer_id"]
+
+            engineers, expected_versions = (
+                await self._get_engineer_versions(
+                    [old_engineer_id, new_engineer_id]
+                )
+            )
+
+            new_engineer = engineers[new_engineer_id]
+
+            existing_allocations = (
+                await self._get_consistent_engineer_allocations(
+                    new_engineer_id
+                )
+            )
+
+            await self.validate_allocation(
+                combined_data,
+                exclude_id=allocation_id,
+                engineer=new_engineer,
+                existing_allocations=existing_allocations,
+            )
+
+            try:
+                updated_allocation = (
+                    await self.allocation_repository.update_transactional(
+                        allocation_id=allocation_id,
+                        allocation_data=update_data,
+                        expected_versions=expected_versions,
+                    )
+                )
+
+                if updated_allocation is None:
+                    raise ResourceNotFoundError(
+                        "Allocation not found"
+                    )
+
+                await self._create_audit_event(
+                    allocation_id=allocation_id,
+                    actor_id=actor_id,
+                    action="UPDATE",
+                    before=existing,
+                    after=updated_allocation,
+                )
+
+                return updated_allocation
+
+            except ClientError as error:
+                if not self._is_retryable_transaction_error(error):
+                    raise
+
+                if attempt == self.MAX_TRANSACTION_RETRIES - 1:
+                    raise BusinessRuleError(
+                        "Allocation changed concurrently. "
+                        "Please retry the request."
+                    ) from error
+
+                await asyncio.sleep(0.05 * (attempt + 1))
+
+        raise BusinessRuleError(
+            "Unable to update allocation due to concurrent changes"
         )
 
-        if updated_allocation is None:
-            raise ResourceNotFoundError("Allocation not found")
-
-        now = datetime.now(timezone.utc).isoformat()
-
-        audit_data = {
-            "event_id": f"AUD#ALLOC#{allocation_id}#{now}",
-            "entity_type": "Allocation",
-            "entity_id": allocation_id,
-            "actor_id": actor_id,
-            "action": "UPDATE",
-            "timestamp": now,
-            "before": existing,
-            "after": updated_allocation,
-        }
-
-        await self.audit_repository.create(audit_data)
-
-        return updated_allocation
-
+    # ---------------------------------------------------------
     # DELETE ALLOCATION
+    # ---------------------------------------------------------
+
     async def delete_allocation(
         self,
         allocation_id: str,
         actor_id: str,
     ):
-        existing = await self.allocation_repository.get_by_id(
-            allocation_id
-        )
-
-        if existing is None:
-            raise ResourceNotFoundError("Allocation not found")
-
-        deleted_allocation = (
-            await self.allocation_repository.delete(
+        for attempt in range(self.MAX_TRANSACTION_RETRIES):
+            existing = await self.allocation_repository.get_by_id(
                 allocation_id
             )
+
+            if existing is None:
+                raise ResourceNotFoundError("Allocation not found")
+
+            engineer, version = await self._get_engineer_version(
+                existing["engineer_id"]
+            )
+
+            try:
+                deleted_allocation = (
+                    await self.allocation_repository.delete_transactional(
+                        allocation_id=allocation_id,
+                        engineer_version=version,
+                    )
+                )
+
+                if deleted_allocation is None:
+                    raise ResourceNotFoundError(
+                        "Allocation not found"
+                    )
+
+                await self._create_audit_event(
+                    allocation_id=allocation_id,
+                    actor_id=actor_id,
+                    action="DELETE",
+                    before=existing,
+                    after=None,
+                )
+
+                return deleted_allocation
+
+            except ClientError as error:
+                if not self._is_retryable_transaction_error(error):
+                    raise
+
+                if attempt == self.MAX_TRANSACTION_RETRIES - 1:
+                    raise BusinessRuleError(
+                        "Allocation changed concurrently. "
+                        "Please retry the request."
+                    ) from error
+
+                await asyncio.sleep(0.05 * (attempt + 1))
+
+        raise BusinessRuleError(
+            "Unable to delete allocation due to concurrent changes"
         )
-
-        if deleted_allocation is None:
-            raise ResourceNotFoundError("Allocation not found")
-
-        now = datetime.now(timezone.utc).isoformat()
-
-        audit_data = {
-            "event_id": f"AUD#ALLOC#{allocation_id}#{now}",
-            "entity_type": "Allocation",
-            "entity_id": allocation_id,
-            "actor_id": actor_id,
-            "action": "DELETE",
-            "timestamp": now,
-            "before": existing,
-            "after": None,
-        }
-
-        await self.audit_repository.create(audit_data)
-
-        return deleted_allocation
