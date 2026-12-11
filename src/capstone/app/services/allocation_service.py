@@ -14,6 +14,15 @@ from ..core.exceptions import (
 class AllocationService:
     MAX_TRANSACTION_RETRIES = 3
 
+    # DynamoDB transaction cancellation reasons that are safe
+    # to retry after re-reading the latest data.
+    RETRYABLE_CANCELLATION_REASONS = {
+        "TransactionConflict",
+        "ConditionalCheckFailed",
+        "ProvisionedThroughputExceeded",
+        "ThrottlingError",
+    }
+
     def __init__(
         self,
         allocation_repository,
@@ -44,8 +53,8 @@ class AllocationService:
 
     async def _get_engineer_version(self, engineer_id: str):
         """
-        Read the Engineer profile using the repository's
-        strongly consistent get_by_id method.
+        Read the Engineer profile using a strongly consistent
+        repository read.
 
         Existing records without allocation_version use version 0.
         """
@@ -64,8 +73,8 @@ class AllocationService:
         """
         Read versions for all affected Engineers.
 
-        Sorting gives a consistent read order when an allocation
-        is moved between Engineers.
+        Sorting provides a consistent read order when an
+        allocation is moved between Engineers.
         """
         versions = {}
         engineers = {}
@@ -96,19 +105,49 @@ class AllocationService:
     @staticmethod
     def _is_retryable_transaction_error(error: ClientError):
         """
-        Identify DynamoDB transaction conflicts or cancellations.
+        Identify transaction errors that may be resolved by
+        re-reading the latest data and retrying.
 
-        A cancelled transaction makes no partial changes.
-        The caller must reload the data and validate again.
+        Permanent validation and configuration errors are
+        not retried.
         """
-        error_code = error.response.get(
-            "Error", {}
-        ).get("Code")
+        error_code = (
+            error.response.get("Error", {}).get("Code")
+        )
 
-        return error_code in {
-            "TransactionCanceledException",
-            "TransactionConflictException",
-        }
+        # DynamoDB reports this separately from
+        # TransactionCanceledException.
+        if error_code == "TransactionConflictException":
+            return True
+
+        if error_code != "TransactionCanceledException":
+            return False
+
+        cancellation_reasons = error.response.get(
+            "CancellationReasons",
+            [],
+        )
+
+        # Without cancellation details, do not assume that
+        # the failure was caused by concurrency.
+        if not cancellation_reasons:
+            return False
+
+        actual_reasons = [
+            reason.get("Code")
+            for reason in cancellation_reasons
+            if reason.get("Code") not in (None, "None")
+        ]
+
+        if not actual_reasons:
+            return False
+
+        # Retry only when every reported reason is one
+        # of the recognized retryable conditions.
+        return all(
+            reason in AllocationService.RETRYABLE_CANCELLATION_REASONS
+            for reason in actual_reasons
+        )
 
     # ---------------------------------------------------------
     # ALLOCATION VALIDATION
@@ -293,17 +332,6 @@ class AllocationService:
                     )
                 )
 
-                # Audit only after the transaction succeeds.
-                await self._create_audit_event(
-                    allocation_id=allocation_data["allocation_id"],
-                    actor_id=actor_id,
-                    action="CREATE",
-                    before=None,
-                    after=created_allocation,
-                )
-
-                return created_allocation
-
             except ClientError as error:
                 if not self._is_retryable_transaction_error(error):
                     raise
@@ -315,6 +343,19 @@ class AllocationService:
                     ) from error
 
                 await asyncio.sleep(0.05 * (attempt + 1))
+                continue
+
+            # The transaction succeeded. Audit is deliberately
+            # outside the retry block.
+            await self._create_audit_event(
+                allocation_id=allocation_data["allocation_id"],
+                actor_id=actor_id,
+                action="CREATE",
+                before=None,
+                after=created_allocation,
+            )
+
+            return created_allocation
 
         raise BusinessRuleError(
             "Unable to create allocation due to concurrent changes"
@@ -396,16 +437,6 @@ class AllocationService:
                         "Allocation not found"
                     )
 
-                await self._create_audit_event(
-                    allocation_id=allocation_id,
-                    actor_id=actor_id,
-                    action="UPDATE",
-                    before=existing,
-                    after=updated_allocation,
-                )
-
-                return updated_allocation
-
             except ClientError as error:
                 if not self._is_retryable_transaction_error(error):
                     raise
@@ -417,6 +448,18 @@ class AllocationService:
                     ) from error
 
                 await asyncio.sleep(0.05 * (attempt + 1))
+                continue
+
+            # Audit only after the transaction succeeds.
+            await self._create_audit_event(
+                allocation_id=allocation_id,
+                actor_id=actor_id,
+                action="UPDATE",
+                before=existing,
+                after=updated_allocation,
+            )
+
+            return updated_allocation
 
         raise BusinessRuleError(
             "Unable to update allocation due to concurrent changes"
@@ -439,7 +482,7 @@ class AllocationService:
             if existing is None:
                 raise ResourceNotFoundError("Allocation not found")
 
-            engineer, version = await self._get_engineer_version(
+            _, version = await self._get_engineer_version(
                 existing["engineer_id"]
             )
 
@@ -456,16 +499,6 @@ class AllocationService:
                         "Allocation not found"
                     )
 
-                await self._create_audit_event(
-                    allocation_id=allocation_id,
-                    actor_id=actor_id,
-                    action="DELETE",
-                    before=existing,
-                    after=None,
-                )
-
-                return deleted_allocation
-
             except ClientError as error:
                 if not self._is_retryable_transaction_error(error):
                     raise
@@ -477,6 +510,18 @@ class AllocationService:
                     ) from error
 
                 await asyncio.sleep(0.05 * (attempt + 1))
+                continue
+
+            # Audit only after the transaction succeeds.
+            await self._create_audit_event(
+                allocation_id=allocation_id,
+                actor_id=actor_id,
+                action="DELETE",
+                before=existing,
+                after=None,
+            )
+
+            return deleted_allocation
 
         raise BusinessRuleError(
             "Unable to delete allocation due to concurrent changes"

@@ -6,6 +6,10 @@ class DynamoDBEngineerRepository:
     def __init__(self, table):
         self.table = table
 
+    # ---------------------------------------------------------
+    # READ OPERATIONS
+    # ---------------------------------------------------------
+
     async def get_by_id(self, engineer_id: str):
         response = await self.table.get_item(
             Key={
@@ -82,10 +86,15 @@ class DynamoDBEngineerRepository:
 
         return items
 
+    # ---------------------------------------------------------
+    # CREATE ENGINEER
+    # ---------------------------------------------------------
+
     async def create(self, engineer_data: dict):
         item = engineer_data.copy()
 
-        # Initialize allocation concurrency version
+        # Initialize allocation concurrency version.
+        # New Engineers start at version 0.
         item["allocation_version"] = 0
 
         cognito_user_id = item.get("cognito_user_id")
@@ -114,6 +123,10 @@ class DynamoDBEngineerRepository:
 
         return item
 
+    # ---------------------------------------------------------
+    # UPDATE ENGINEER
+    # ---------------------------------------------------------
+
     async def update(self, engineer_id: str, engineer_data: dict):
         existing = await self.get_by_id(engineer_id)
 
@@ -137,6 +150,10 @@ class DynamoDBEngineerRepository:
 
         changes = engineer_data.copy()
 
+        # Protect the allocation concurrency version.
+        # Only transactional allocation operations may change it.
+        changes.pop("allocation_version", None)
+
         changes["GSI1PK"] = gsi1_pk
         changes["GSI1SK"] = "ENGINEER"
         changes["GSI4PK"] = (
@@ -152,10 +169,16 @@ class DynamoDBEngineerRepository:
             attribute_name = f"#{key}"
             attribute_value = f":{key}"
 
-            updates.append(f"{attribute_name} = {attribute_value}")
+            updates.append(
+                f"{attribute_name} = {attribute_value}"
+            )
 
             expression_names[attribute_name] = key
             expression_values[attribute_value] = value
+
+        # No valid fields remain to update.
+        if not updates:
+            return existing
 
         response = await self.table.update_item(
             Key={
@@ -173,6 +196,10 @@ class DynamoDBEngineerRepository:
         )
 
         return response.get("Attributes")
+
+    # ---------------------------------------------------------
+    # DELETE ENGINEER
+    # ---------------------------------------------------------
 
     async def delete(self, engineer_id: str):
         response = await self.table.delete_item(
