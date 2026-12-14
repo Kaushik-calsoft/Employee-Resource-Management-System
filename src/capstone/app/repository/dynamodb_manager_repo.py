@@ -54,3 +54,14 @@ class DynamoDBManagerRepository:
         )
 
         return item
+
+    async def delete(self, manager_id: str):
+        response = await self.table.delete_item(
+            Key={
+                "PK": f"MANAGER#{manager_id}",
+                "SK": "PROFILE",
+            },
+            ReturnValues="ALL_OLD",
+        )
+
+        return response.get("Attributes")

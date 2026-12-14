@@ -1,12 +1,17 @@
 
 from datetime import datetime, timezone
 
+from botocore.exceptions import ClientError
+
 from ..core.exceptions import (
     ResourceNotFoundError,
     DuplicateResourceError,
     BusinessRuleError,
 )
-from ..core.cognito_service import create_engineer_cognito_user
+from ..core.cognito_service import (
+    create_engineer_cognito_user,
+    delete_cognito_user,
+)
 
 
 class EmployeeService:
@@ -36,11 +41,18 @@ class EmployeeService:
         if existing:
             raise DuplicateResourceError("Engineer already exists")
 
-        # Create Cognito account and retrieve its unique sub.
-        cognito_user_id = create_engineer_cognito_user(
-            email=employee_data["email"],
-            name=employee_data["name"],
-        )
+        try:
+            cognito_user_id = create_engineer_cognito_user(
+                email=employee_data["email"],
+                name=employee_data["name"],
+            )
+        except ValueError as error:
+            raise BusinessRuleError(str(error)) from error
+        except ClientError as error:
+            raise BusinessRuleError(
+                "Unable to create Engineer Cognito user. "
+                "Please check Cognito permissions and configuration."
+            ) from error
 
         employee_data["cognito_user_id"] = cognito_user_id
 
@@ -110,8 +122,32 @@ class EmployeeService:
         if existing is None:
             raise ResourceNotFoundError("Engineer not found")
 
+        cognito_user_id = existing.get("cognito_user_id")
+
+        if not cognito_user_id:
+            raise BusinessRuleError(
+                "Engineer does not have a linked Cognito user"
+            )
+
+        # Delete Cognito account first
+        try:
+            delete_cognito_user(cognito_user_id)
+        except (ValueError, ClientError) as error:
+            raise BusinessRuleError(
+                "Unable to delete the Engineer Cognito account. "
+                "Engineer record was not deleted."
+            ) from error
+
+        # Delete Engineer record from DynamoDB
         deleted_employee = await self.repository.delete(engineer_id)
 
+        if not deleted_employee:
+            raise BusinessRuleError(
+                "Cognito account was deleted, but Engineer "
+                "record deletion from DynamoDB failed."
+            )
+
+        # Create audit event
         now = datetime.now(timezone.utc).isoformat()
 
         audit_data = {

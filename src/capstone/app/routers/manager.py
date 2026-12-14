@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 
 from ..schema.manager import ManagerCreate, ManagerResponse
 from ..services.manager_service import ManagerService
@@ -14,16 +14,16 @@ router = APIRouter()
 @router.post(
     "/managers",
     response_model=ManagerResponse,
-    status_code=status.HTTP_201_CREATED,
+    status_code=201,
 )
 async def create_manager(
     manager: ManagerCreate,
-    current_user: dict = Depends(get_current_user),
     service: ManagerService = Depends(get_manager_service),
+    current_user: dict = Depends(get_current_user),
 ):
     if "Admin" not in current_user.get("cognito:groups", []):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="Permission denied",
         )
 
@@ -39,12 +39,12 @@ async def create_manager(
 )
 async def get_manager(
     manager_id: str,
-    current_user: dict = Depends(get_current_user),
     service: ManagerService = Depends(get_manager_service),
+    current_user: dict = Depends(get_current_user),
 ):
     if "Admin" not in current_user.get("cognito:groups", []):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="Permission denied",
         )
 
@@ -54,3 +54,21 @@ async def get_manager(
         raise ResourceNotFoundError("Manager not found")
 
     return manager
+
+
+@router.delete("/managers/{manager_id}")
+async def delete_manager(
+    manager_id: str,
+    service: ManagerService = Depends(get_manager_service),
+    current_user: dict = Depends(get_current_user),
+):
+    if "Admin" not in current_user.get("cognito:groups", []):
+        raise HTTPException(
+            status_code=403,
+            detail="Permission denied",
+        )
+
+    return await service.delete_manager(
+        manager_id=manager_id,
+        actor_id=current_user["sub"],
+    )

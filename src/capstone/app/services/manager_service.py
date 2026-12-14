@@ -1,11 +1,17 @@
 
 from datetime import datetime, timezone
 
+from botocore.exceptions import ClientError
+
 from ..core.exceptions import (
     BusinessRuleError,
     DuplicateResourceError,
+    ResourceNotFoundError,
 )
-from ..core.cognito_service import get_project_manager_by_email
+from ..core.cognito_service import (
+    create_manager_cognito_user,
+    delete_cognito_user,
+)
 
 
 class ManagerService:
@@ -26,13 +32,20 @@ class ManagerService:
                 "Manager already exists"
             )
 
-        # Find Cognito user and verify ProjectManager group
+        # Create Cognito user and assign ProjectManager group
         try:
-            cognito_user_id = get_project_manager_by_email(
-                manager_data["manager_email"]
+            cognito_user_id = create_manager_cognito_user(
+                email=manager_data["manager_email"],
+                name=manager_data["name"],
             )
+
         except ValueError as error:
             raise BusinessRuleError(str(error)) from error
+
+        except ClientError as error:
+            raise BusinessRuleError(
+                "Unable to create Manager Cognito user."
+            ) from error
 
         # Check whether Cognito user is already linked
         existing_manager = await self.repository.get_by_cognito_user_id(
@@ -59,7 +72,9 @@ class ManagerService:
         now = datetime.now(timezone.utc).isoformat()
 
         audit_data = {
-            "event_id": f"AUD#MGR#{manager_data['manager_id']}#{now}",
+            "event_id": (
+                f"AUD#MGR#{manager_data['manager_id']}#{now}"
+            ),
             "entity_type": "Manager",
             "entity_id": manager_data["manager_id"],
             "actor_id": actor_id,
@@ -75,3 +90,65 @@ class ManagerService:
 
     async def get_by_id(self, manager_id: str):
         return await self.repository.get_by_id(manager_id)
+
+    async def delete_manager(
+        self,
+        manager_id: str,
+        actor_id: str,
+    ):
+        # Retrieve Manager before deletion
+        manager = await self.repository.get_by_id(manager_id)
+
+        if not manager:
+            raise ResourceNotFoundError(
+                "Manager not found"
+            )
+
+        cognito_user_id = manager.get("cognito_user_id")
+
+        if not cognito_user_id:
+            raise BusinessRuleError(
+                "Manager does not have a linked Cognito user"
+            )
+
+        # Delete corresponding Cognito account first
+        try:
+            delete_cognito_user(cognito_user_id)
+
+        except (ValueError, ClientError) as error:
+            raise BusinessRuleError(
+                "Unable to delete the Manager Cognito account. "
+                "Manager record was not deleted."
+            ) from error
+
+        # Delete Manager record from DynamoDB
+        deleted_manager = await self.repository.delete(manager_id)
+
+        if not deleted_manager:
+            raise BusinessRuleError(
+                "Cognito account was deleted, but Manager "
+                "record deletion from DynamoDB failed."
+            )
+
+        # Create audit event
+        now = datetime.now(timezone.utc).isoformat()
+
+        audit_data = {
+            "event_id": (
+                f"AUD#MGR#DELETE#{manager_id}#{now}"
+            ),
+            "entity_type": "Manager",
+            "entity_id": manager_id,
+            "actor_id": actor_id,
+            "action": "DELETE",
+            "timestamp": now,
+            "before": deleted_manager,
+            "after": None,
+        }
+
+        await self.audit_repository.create(audit_data)
+
+        return {
+            "message": "Manager and Cognito account deleted successfully",
+            "manager_id": manager_id,
+        }
