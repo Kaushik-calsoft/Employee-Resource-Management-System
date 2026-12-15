@@ -1,16 +1,16 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from botocore.exceptions import ClientError
 
-from ..core.exceptions import (
-    ResourceNotFoundError,
-    DuplicateResourceError,
-    BusinessRuleError,
-)
 from ..core.cognito_service import (
     create_engineer_cognito_user,
     delete_cognito_user,
+)
+from ..core.exceptions import (
+    BusinessRuleError,
+    DuplicateResourceError,
+    ResourceNotFoundError,
 )
 
 
@@ -56,7 +56,7 @@ class EmployeeService:
 
         employee_data["cognito_user_id"] = cognito_user_id
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         employee_data["created_at"] = now
         employee_data["updated_at"] = now
 
@@ -93,7 +93,7 @@ class EmployeeService:
         if not update_data:
             return existing
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         update_data["updated_at"] = now
 
         updated_employee = await self.repository.update(
@@ -148,7 +148,7 @@ class EmployeeService:
             )
 
         # Create audit event
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": f"AUD#ENG#{engineer_id}#{now}",

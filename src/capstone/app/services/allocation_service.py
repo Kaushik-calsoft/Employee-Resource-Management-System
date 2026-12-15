@@ -1,13 +1,14 @@
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
+from typing import ClassVar
 
 from botocore.exceptions import ClientError
 
 from ..core.exceptions import (
     BusinessRuleError,
-    ResourceNotFoundError,
     DuplicateResourceError,
+    ResourceNotFoundError,
 )
 
 
@@ -16,7 +17,7 @@ class AllocationService:
 
     # DynamoDB transaction cancellation reasons that are safe
     # to retry after re-reading the latest data.
-    RETRYABLE_CANCELLATION_REASONS = {
+    RETRYABLE_CANCELLATION_REASONS: ClassVar[set[str]] = {
         "TransactionConflict",
         "ConditionalCheckFailed",
         "ProvisionedThroughputExceeded",
@@ -172,8 +173,10 @@ class AllocationService:
             allocation_data["status"].lower() == "active"
         )
 
-        if not engineer["active"]:
-            if exclude_id is None or is_active_allocation:
+        if (
+            not engineer["active"] 
+            and (exclude_id is None or is_active_allocation)
+            ):
                 raise BusinessRuleError(
                     "Inactive engineer cannot receive or retain "
                     "active allocations"
@@ -274,7 +277,7 @@ class AllocationService:
         before,
         after,
     ):
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": f"AUD#ALLOC#{allocation_id}#{now}",

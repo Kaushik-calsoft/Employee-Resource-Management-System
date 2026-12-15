@@ -1,20 +1,19 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from ..core.dependencies import (
+    get_manager_repository,
+    get_project_repository,
+    get_project_service,
+)
+from ..core.exceptions import ResourceNotFoundError
+from ..core.security import get_current_user
 from ..schema.project import (
     ProjectCreate,
     ProjectResponse,
     ProjectUpdate,
 )
 from ..services.projects_service import ProjectService
-from ..core.dependencies import (
-    get_project_service,
-    get_project_repository,
-    get_manager_repository,
-)
-from ..core.exceptions import ResourceNotFoundError
-from ..core.security import get_current_user
-
 
 router = APIRouter()
 
@@ -289,4 +288,4 @@ async def delete_project(
         actor_id=current_user["sub"],
     )
 
-    return None
+    return

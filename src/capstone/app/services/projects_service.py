@@ -1,10 +1,10 @@
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from ..core.exceptions import (
     BusinessRuleError,
-    ResourceNotFoundError,
     DuplicateResourceError,
+    ResourceNotFoundError,
 )
 
 
@@ -56,7 +56,7 @@ class ProjectService:
             project_data
         )
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": (
@@ -134,7 +134,7 @@ class ProjectService:
             updated_data,
         )
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": f"AUD#PROJ#{project_id}#{now}",
@@ -169,7 +169,7 @@ class ProjectService:
             project_id
         )
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": f"AUD#PROJ#{project_id}#{now}",

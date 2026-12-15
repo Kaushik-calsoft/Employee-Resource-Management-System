@@ -1,16 +1,16 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from botocore.exceptions import ClientError
 
+from ..core.cognito_service import (
+    create_manager_cognito_user,
+    delete_cognito_user,
+)
 from ..core.exceptions import (
     BusinessRuleError,
     DuplicateResourceError,
     ResourceNotFoundError,
-)
-from ..core.cognito_service import (
-    create_manager_cognito_user,
-    delete_cognito_user,
 )
 
 
@@ -69,7 +69,7 @@ class ManagerService:
         )
 
         # Create audit event
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": (
@@ -131,7 +131,7 @@ class ManagerService:
             )
 
         # Create audit event
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         audit_data = {
             "event_id": (

@@ -1,16 +1,15 @@
 
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 
-from ..schema.engineer import (
-    EmployeeCreate,
-    EmployeeUpdate,
-    EmployeeResponse,
-)
-from ..services.engineer_service import EmployeeService
 from ..core.dependencies import get_employee_service
 from ..core.exceptions import ResourceNotFoundError
 from ..core.security import get_current_user
-
+from ..schema.engineer import (
+    EmployeeCreate,
+    EmployeeResponse,
+    EmployeeUpdate,
+)
+from ..services.engineer_service import EmployeeService
 
 router = APIRouter()
 
@@ -164,7 +163,7 @@ async def delete_employee(
         actor_id=current_user["sub"],
     )
 
-    return None
+    return
 
 @router.get(
     "/employees/department/{department}",

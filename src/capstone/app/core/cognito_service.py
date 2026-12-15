@@ -1,12 +1,13 @@
 
-import boto3
-from dotenv import load_dotenv
-from pathlib import Path
-from botocore.exceptions import ClientError
 import os
+from contextlib import suppress
+from pathlib import Path
+
+import boto3
+from botocore.exceptions import ClientError
+from dotenv import load_dotenv
 
 from .config import COGNITO_REGION, COGNITO_USER_POOL_ID
-
 
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(env_path)
@@ -69,13 +70,11 @@ def _create_cognito_user(
         )
 
     except ClientError:
-        try:
+        with suppress(ClientError):
             cognito_client.admin_delete_user(
                 UserPoolId=COGNITO_USER_POOL_ID,
                 Username=email,
             )
-        except ClientError:
-            pass
 
         raise
 
@@ -86,9 +85,7 @@ def create_engineer_cognito_user(email: str, name: str):
     temporary_password = os.getenv("ENGINEER_TEMP_PASSWORD")
 
     if not temporary_password:
-        raise ValueError(
-            "ENGINEER_TEMP_PASSWORD is not configured"
-        )
+        raise ValueError("ENGINEER_TEMP_PASSWORD is not configured")
 
     return _create_cognito_user(
         email=email,
@@ -102,9 +99,7 @@ def create_manager_cognito_user(email: str, name: str):
     temporary_password = os.getenv("MANAGER_TEMP_PASSWORD")
 
     if not temporary_password:
-        raise ValueError(
-            "MANAGER_TEMP_PASSWORD is not configured"
-        )
+        raise ValueError("MANAGER_TEMP_PASSWORD is not configured")
 
     return _create_cognito_user(
         email=email,
@@ -115,9 +110,7 @@ def create_manager_cognito_user(email: str, name: str):
 
 
 def delete_cognito_user(cognito_user_id: str):
-    """
-    Find a Cognito user by their sub and delete their Cognito account.
-    """
+    """Delete a Cognito user using their Cognito user ID."""
 
     response = cognito_client.list_users(
         UserPoolId=COGNITO_USER_POOL_ID,
@@ -145,67 +138,3 @@ def delete_cognito_user(cognito_user_id: str):
     )
 
     return True
-
-
-def get_project_manager_by_email(email: str):
-    response = cognito_client.list_users(
-        UserPoolId=COGNITO_USER_POOL_ID,
-        Filter=f'email = "{email}"',
-        Limit=2,
-    )
-
-    users = response.get("Users", [])
-
-    if not users:
-        raise ValueError(
-            "No Cognito user found with this email"
-        )
-
-    if len(users) > 1:
-        raise ValueError(
-            "Multiple Cognito users found with this email"
-        )
-
-    username = users[0]["Username"]
-
-    try:
-        user = cognito_client.admin_get_user(
-            UserPoolId=COGNITO_USER_POOL_ID,
-            Username=username,
-        )
-
-        groups = cognito_client.admin_list_groups_for_user(
-            UserPoolId=COGNITO_USER_POOL_ID,
-            Username=username,
-        )
-
-    except ClientError as error:
-        if (
-            error.response.get("Error", {}).get("Code")
-            == "UserNotFoundException"
-        ):
-            raise ValueError(
-                "Cognito user no longer exists"
-            ) from error
-
-        raise
-
-    if not any(
-        group["GroupName"] == "ProjectManager"
-        for group in groups.get("Groups", [])
-    ):
-        raise ValueError(
-            "User does not belong to ProjectManager group"
-        )
-
-    attributes = {
-        item["Name"]: item["Value"]
-        for item in user.get("UserAttributes", [])
-    }
-
-    cognito_user_id = attributes.get("sub")
-
-    if not cognito_user_id:
-        raise ValueError("Cognito user ID not found")
-
-    return cognito_user_id

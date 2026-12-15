@@ -1,12 +1,11 @@
 
 from fastapi import APIRouter, Depends
 
-from ..schema.audit import AuditResponse
 from ..core.dependencies import get_audit_repository
-from ..core.security import require_role
 from ..core.exceptions import ResourceNotFoundError
+from ..core.security import require_role
+from ..schema.audit import AuditResponse
 from ..services.audit_service import AuditService
-
 
 router = APIRouter()
 

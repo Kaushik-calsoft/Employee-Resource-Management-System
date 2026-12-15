@@ -9,7 +9,6 @@ from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 
-
 # Load the existing application .env file.
 ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(ENV_PATH)
@@ -239,7 +238,10 @@ def main():
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Create missing mirror records. Without this flag, only a dry run is performed.",
+        help=(
+            "Create missing mirror records."
+             " Without this flag, only a dry run is performed."
+             ),
     )
 
     args = parser.parse_args()

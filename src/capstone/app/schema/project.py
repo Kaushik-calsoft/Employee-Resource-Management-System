@@ -1,10 +1,11 @@
 
-from pydantic import BaseModel, Field, model_validator, ConfigDict, StrictStr
 from datetime import date
-from enum import Enum
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
 
-class ProjectStatus(str, Enum):
+class ProjectStatus(StrEnum):
     ACTIVE = "Active"
     COMPLETED = "Completed"
     ON_HOLD = "On Hold"

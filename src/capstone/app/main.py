@@ -1,26 +1,24 @@
 
-import time
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Depends
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .core.dynamodb import dynamodb_lifespan
 from .core.exceptions import (
-    ResourceNotFoundError,
-    DuplicateResourceError,
     BusinessRuleError,
+    DuplicateResourceError,
+    ResourceNotFoundError,
 )
 from .core.security import get_current_user, require_role
-
-from .routers.engineer import router as employee_router
-from .routers.project import router as project_router
 from .routers.allocation import router as allocation_router
 from .routers.audit import router as audit_router
+from .routers.engineer import router as employee_router
 from .routers.manager import router as manager_router
-
+from .routers.project import router as project_router
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
