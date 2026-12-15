@@ -6,9 +6,6 @@ from pathlib import Path
 import aioboto3
 from dotenv import load_dotenv
 
-
-# Load .env for local development.
-# In ECS, configuration comes from environment variables.
 env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(env_path)
 

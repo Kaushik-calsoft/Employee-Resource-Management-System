@@ -1,12 +1,11 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from ..core.dependencies import get_manager_service
+from ..core.exceptions import ResourceNotFoundError
+from ..core.security import get_current_user
 from ..schema.manager import ManagerCreate, ManagerResponse
 from ..services.manager_service import ManagerService
-from ..core.dependencies import get_manager_service
-from ..core.security import get_current_user
-from ..core.exceptions import ResourceNotFoundError
-
 
 router = APIRouter()
 

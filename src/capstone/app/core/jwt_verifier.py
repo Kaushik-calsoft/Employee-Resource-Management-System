@@ -2,11 +2,10 @@ import jwt
 from jwt import PyJWKClient
 
 from .config import (
+    COGNITO_APP_CLIENT_ID,
     COGNITO_ISSUER,
     COGNITO_JWKS_URL,
-    COGNITO_APP_CLIENT_ID,
 )
-
 
 jwks_client = PyJWKClient(COGNITO_JWKS_URL)
 

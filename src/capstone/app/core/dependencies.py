@@ -1,16 +1,15 @@
 
 from fastapi import Request
 
-from ..repository.dynamodb_engineer_repo import DynamoDBEngineerRepository
-from ..repository.dynamodb_projects_repo import DynamoDBProjectRepository
 from ..repository.dynamodb_allocation_repo import DynamoDBAllocationRepository
 from ..repository.dynamodb_audit_repo import DynamoDBAuditRepository
+from ..repository.dynamodb_engineer_repo import DynamoDBEngineerRepository
 from ..repository.dynamodb_manager_repo import DynamoDBManagerRepository
-
+from ..repository.dynamodb_projects_repo import DynamoDBProjectRepository
 from ..services.allocation_service import AllocationService
 from ..services.engineer_service import EmployeeService
-from ..services.projects_service import ProjectService
 from ..services.manager_service import ManagerService
+from ..services.projects_service import ProjectService
 
 
 def get_dynamodb_table(request: Request):

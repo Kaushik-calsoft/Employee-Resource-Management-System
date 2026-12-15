@@ -1,19 +1,18 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from ..schema.allocation import (
-    AllocationCreate,
-    AllocationResponse,
-    AllocationUpdate,
-)
-from ..services.allocation_service import AllocationService
 from ..core.dependencies import (
     get_allocation_service,
     get_manager_repository,
 )
 from ..core.exceptions import ResourceNotFoundError
 from ..core.security import get_current_user
-
+from ..schema.allocation import (
+    AllocationCreate,
+    AllocationResponse,
+    AllocationUpdate,
+)
+from ..services.allocation_service import AllocationService
 
 router = APIRouter()
 
@@ -391,4 +390,4 @@ async def delete_allocation(
         actor_id=current_user["sub"],
     )
 
-    return None
+    return

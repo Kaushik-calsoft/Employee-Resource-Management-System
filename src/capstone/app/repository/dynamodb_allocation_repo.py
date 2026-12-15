@@ -100,7 +100,7 @@ class DynamoDBAllocationRepository:
     def _put_action(
         self,
         item: dict,
-        condition_expression: str = None,
+        condition_expression: str | None = None,
     ):
         action = {
             "TableName": self.table_name,
