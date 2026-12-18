@@ -1,0 +1,9 @@
+
+fastapi
+uvicorn[standard]
+boto3
+pydantic[email]
+pydantic-settings
+python-dotenv
+PyJWT[crypto]
+httpx
