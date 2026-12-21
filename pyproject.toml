@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "aioboto3>=15.5.0",
+    "boto3>=1.40.61",
     "email-validator>=2.4.0",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
