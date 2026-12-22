@@ -1,0 +1,28 @@
+
+version: 0.2
+
+env:
+  variables:
+    ECR_REPOSITORY_URI: "458394396585.dkr.ecr.ap-south-1.amazonaws.com/erms-audit-service"
+
+phases:
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+      - ECR_REGISTRY="${ECR_REPOSITORY_URI%%/*}"
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+      - IMAGE_TAG=$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c 1-7)
+      - export IMAGE_TAG
+
+  build:
+    commands:
+      - echo Building Audit Service image...
+      - docker build -t "$ECR_REPOSITORY_URI:$IMAGE_TAG" -f "$CODEBUILD_SRC_DIR/microservices/audit-service/Dockerfile" "$CODEBUILD_SRC_DIR/microservices/audit-service"
+      - docker tag "$ECR_REPOSITORY_URI:$IMAGE_TAG" "$ECR_REPOSITORY_URI:latest"
+
+  post_build:
+    commands:
+      - echo Pushing Audit Service image...
+      - docker push "$ECR_REPOSITORY_URI:$IMAGE_TAG"
+      - docker push "$ECR_REPOSITORY_URI:latest"
+      - echo Audit Service image pushed successfully.
