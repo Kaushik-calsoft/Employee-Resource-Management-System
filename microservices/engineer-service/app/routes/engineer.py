@@ -1,31 +1,75 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import logging
+
 from botocore.exceptions import ClientError
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.dependencies import require_admin
 from app.exception import EngineerNotFoundError
 from app.models import EngineerCreate, EngineerResponse, EngineerUpdate
-from app.services.engineer_service import (
-    create_engineer as create_engineer_record,
-    delete_engineer as delete_engineer_record,
-    get_engineer as get_engineer_record,
-    get_all_engineers as get_all_engineers_records,
-    update_engineer as update_engineer_record,
+from app.services.audit_publisher import publish_engineer_audit_event
+from app.services.engineer_service import create_engineer as create_engineer_record
+from app.services.engineer_service import delete_engineer as delete_engineer_record
+from app.services.engineer_service import get_all_engineers as get_all_engineers_records
+from app.services.engineer_service import get_engineer as get_engineer_record
+from app.services.engineer_service import update_engineer as update_engineer_record
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/engineers",
+    tags=["Engineers"],
 )
 
 
-router = APIRouter(prefix="/engineers", tags=["Engineers"])
+def publish_engineer_audit_safely(
+    *,
+    current_user: dict,
+    action: str,
+    engineer_id: str,
+    before: dict | None = None,
+    after: dict | None = None,
+) -> None:
+    """Publish audit events without affecting successful business operations."""
+
+    try:
+        publish_engineer_audit_event(
+            action=action,
+            engineer_id=engineer_id,
+            current_user=current_user,
+            before=before,
+            after=after,
+        )
+
+    except Exception:
+        logger.exception(
+            "Failed to publish Engineer audit event. "
+            "action=%s engineer_id=%s",
+            action,
+            engineer_id,
+        )
 
 
 @router.post(
     "",
     response_model=EngineerResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_admin)],
 )
-def create_engineer_endpoint(engineer_data: EngineerCreate):
+def create_engineer_endpoint(
+    engineer_data: EngineerCreate,
+    current_user: dict = Depends(require_admin),
+):
     try:
-        return create_engineer_record(engineer_data)
+        created_engineer = create_engineer_record(engineer_data)
+
+        publish_engineer_audit_safely(
+            current_user=current_user,
+            action="CREATE",
+            engineer_id=created_engineer["engineer_id"],
+            after=created_engineer,
+        )
+
+        return created_engineer
 
     except ClientError as exc:
         error_code = exc.response["Error"]["Code"]
@@ -89,18 +133,31 @@ def get_engineer_endpoint(engineer_id: str):
 @router.put(
     "/{engineer_id}",
     response_model=EngineerResponse,
-    dependencies=[Depends(require_admin)],
 )
 def put_engineer_endpoint(
     engineer_id: str,
     engineer_data: EngineerUpdate,
+    current_user: dict = Depends(require_admin),
 ):
     try:
-        return update_engineer_record(
+        existing_engineer = get_engineer_record(engineer_id)
+
+        updated_engineer = update_engineer_record(
             engineer_id=engineer_id,
             engineer_data=engineer_data,
             partial=False,
         )
+
+        if existing_engineer != updated_engineer:
+            publish_engineer_audit_safely(
+                current_user=current_user,
+                action="UPDATE",
+                engineer_id=engineer_id,
+                before=existing_engineer,
+                after=updated_engineer,
+            )
+
+        return updated_engineer
 
     except EngineerNotFoundError as exc:
         raise HTTPException(
@@ -124,18 +181,31 @@ def put_engineer_endpoint(
 @router.patch(
     "/{engineer_id}",
     response_model=EngineerResponse,
-    dependencies=[Depends(require_admin)],
 )
 def patch_engineer_endpoint(
     engineer_id: str,
     engineer_data: EngineerUpdate,
+    current_user: dict = Depends(require_admin),
 ):
     try:
-        return update_engineer_record(
+        existing_engineer = get_engineer_record(engineer_id)
+
+        updated_engineer = update_engineer_record(
             engineer_id=engineer_id,
             engineer_data=engineer_data,
             partial=True,
         )
+
+        if existing_engineer != updated_engineer:
+            publish_engineer_audit_safely(
+                current_user=current_user,
+                action="UPDATE",
+                engineer_id=engineer_id,
+                before=existing_engineer,
+                after=updated_engineer,
+            )
+
+        return updated_engineer
 
     except EngineerNotFoundError as exc:
         raise HTTPException(
@@ -159,11 +229,20 @@ def patch_engineer_endpoint(
 @router.delete(
     "/{engineer_id}",
     status_code=status.HTTP_200_OK,
-    dependencies=[Depends(require_admin)],
 )
-def delete_engineer_endpoint(engineer_id: str):
+def delete_engineer_endpoint(
+    engineer_id: str,
+    current_user: dict = Depends(require_admin),
+):
     try:
-        delete_engineer_record(engineer_id)
+        deleted_engineer = delete_engineer_record(engineer_id)
+
+        publish_engineer_audit_safely(
+            current_user=current_user,
+            action="DELETE",
+            engineer_id=engineer_id,
+            before=deleted_engineer,
+        )
 
         return {
             "message": "Engineer and Cognito account deleted successfully.",

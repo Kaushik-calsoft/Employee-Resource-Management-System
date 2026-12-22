@@ -1,6 +1,8 @@
-from datetime import datetime, timezone
+import contextlib
+from datetime import UTC, datetime
 from uuid import uuid4
 
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from app.database import engineer_table
@@ -22,7 +24,7 @@ def create_engineer(engineer_data: EngineerCreate):
 
     cognito_sub = cognito_user["user_sub"]
 
-    current_time = datetime.now(timezone.utc).isoformat()
+    current_time = datetime.now(UTC).isoformat()
 
     engineer_record = {
         "engineer_id": engineer_id,
@@ -44,10 +46,8 @@ def create_engineer(engineer_data: EngineerCreate):
 
     except Exception as exc:
         # Roll back Cognito account if DynamoDB persistence fails.
-        try:
+        with contextlib.suppress(Exception):
             delete_engineer_cognito_user(cognito_sub)
-        except Exception:
-            pass
 
         raise RuntimeError(
             "Engineer creation failed while saving the database record."
@@ -158,7 +158,7 @@ def update_engineer(
     if any(value is None for value in update_data.values()):
         raise ValueError("Update fields cannot be null.")
 
-    current_time = datetime.now(timezone.utc).isoformat()
+    current_time = datetime.now(UTC).isoformat()
 
     update_expressions = []
     expression_attribute_names = {}
@@ -194,3 +194,21 @@ def update_engineer(
         raise
 
     return response["Attributes"]
+
+def get_engineer_by_cognito_sub(cognito_sub: str):
+    """
+    Retrieves an engineer using the Cognito sub GSI.
+    """
+
+    response = engineer_table.query(
+        IndexName="GSI1",
+        KeyConditionExpression=Key("cognito_sub").eq(cognito_sub),
+        Limit=1,
+    )
+
+    engineers = response.get("Items", [])
+
+    if not engineers:
+        raise EngineerNotFoundError("Engineer not found.")
+
+    return engineers[0]

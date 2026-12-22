@@ -1,15 +1,23 @@
+import logging
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.dependencies import require_admin, require_internal_service
+from app.dependencies import (
+    get_current_user,
+    require_admin,
+    require_internal_service,
+)
 from app.models import ManagerCreate, ManagerResponse
+from app.services.audit_publisher import publish_manager_audit_event
 from app.services.manager_service import create_manager as create_manager_record
 from app.services.manager_service import delete_manager as delete_manager_record
 from app.services.manager_service import get_manager as get_manager_record
 from app.services.manager_service import (
     get_manager_by_cognito_sub as get_manager_by_cognito_sub_record,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/managers", tags=["Managers"])
 
@@ -20,9 +28,27 @@ router = APIRouter(prefix="/managers", tags=["Managers"])
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_admin)],
 )
-def create_manager_endpoint(manager_data: ManagerCreate):
+def create_manager_endpoint(
+    manager_data: ManagerCreate,
+    current_user: dict = Depends(get_current_user),
+):
     try:
-        return create_manager_record(manager_data)
+        manager = create_manager_record(manager_data)
+
+        try:
+            publish_manager_audit_event(
+                current_user=current_user,
+                action="CREATE",
+                manager_id=manager["manager_id"],
+                after=manager,
+            )
+        except Exception:
+            logger.exception(
+                "Manager created, but audit publishing failed. manager_id=%s",
+                manager["manager_id"],
+            )
+
+        return manager
 
     except ClientError as exc:
         error_code = exc.response["Error"]["Code"]
@@ -122,9 +148,25 @@ def get_manager_endpoint(manager_id: str):
     status_code=status.HTTP_200_OK,
     dependencies=[Depends(require_admin)],
 )
-def delete_manager_endpoint(manager_id: str):
+def delete_manager_endpoint(
+    manager_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     try:
-        delete_manager_record(manager_id)
+        deleted_manager = delete_manager_record(manager_id)
+
+        try:
+            publish_manager_audit_event(
+                current_user=current_user,
+                action="DELETE",
+                manager_id=manager_id,
+                before=deleted_manager,
+            )
+        except Exception:
+            logger.exception(
+                "Manager deleted, but audit publishing failed. manager_id=%s",
+                manager_id,
+            )
 
         return {
             "message": "Manager and Cognito account deleted successfully.",
