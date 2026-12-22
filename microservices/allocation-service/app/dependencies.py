@@ -3,8 +3,7 @@ import boto3
 import httpx
 from fastapi import Depends, Header, HTTPException, Request, status
 
-from app.config import AWS_REGION, ALLOCATION_TABLE_NAME
-
+from app.config import ALLOCATION_TABLE_NAME, AWS_REGION
 
 dynamodb = boto3.resource(
     "dynamodb",

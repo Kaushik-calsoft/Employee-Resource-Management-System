@@ -1,9 +1,11 @@
 
 import httpx
 
-from app.config import MANAGER_SERVICE_URL
+from app.config import INTERNAL_SERVICE_TOKEN, MANAGER_SERVICE_URL
 
-TIMEOUT = 5.0
+INTERNAL_HEADERS = {
+    "X-Internal-Service-Token": INTERNAL_SERVICE_TOKEN,
+}
 
 
 class ManagerServiceTimeoutError(RuntimeError):
@@ -18,9 +20,9 @@ class ManagerServiceError(RuntimeError):
     """Raised when Manager Service returns an unsuccessful response."""
 
 
-def _get_manager(url: str):
+def _get_manager(client: httpx.Client, url: str):
     """
-    Sends a GET request to Manager Service.
+    Sends an authenticated GET request using the shared HTTP client.
 
     Returns:
         Manager details if found.
@@ -28,9 +30,9 @@ def _get_manager(url: str):
     """
 
     try:
-        response = httpx.get(
+        response = client.get(
             url,
-            timeout=TIMEOUT,
+            headers=INTERNAL_HEADERS,
         )
 
         if response.status_code == 404:
@@ -56,26 +58,30 @@ def _get_manager(url: str):
         ) from error
 
 
-def get_manager_by_cognito_sub(cognito_sub: str):
+def get_manager_by_cognito_sub(
+    client: httpx.Client,
+    cognito_sub: str,
+):
     """
     Retrieves a Manager using the Cognito user sub.
     """
 
     url = (
         f"{MANAGER_SERVICE_URL}"
-        f"/managers/by-cognito-sub/{cognito_sub}"
+        f"/managers/internal/by-cognito-sub/{cognito_sub}"
     )
 
-    return _get_manager(url)
+    return _get_manager(client, url)
 
 
-def get_manager_by_id(manager_id: str):
+def get_manager_by_id(
+    client: httpx.Client,
+    manager_id: str,
+):
     """
     Retrieves a Manager using manager_id.
-
-    Used to validate that a Manager exists.
     """
 
-    url = f"{MANAGER_SERVICE_URL}/managers/{manager_id}"
+    url = f"{MANAGER_SERVICE_URL}/managers/internal/{manager_id}"
 
-    return _get_manager(url)
+    return _get_manager(client, url)

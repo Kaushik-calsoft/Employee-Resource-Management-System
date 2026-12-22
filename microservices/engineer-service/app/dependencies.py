@@ -1,4 +1,9 @@
+
+import hmac
+
 from fastapi import Depends, Header, HTTPException, status
+
+from app.config import settings
 
 
 def get_current_user(
@@ -37,3 +42,26 @@ def require_admin(
         )
 
     return current_user
+
+
+def require_internal_service(
+    token: str | None = Header(
+        default=None,
+        alias="X-Internal-Service-Token",
+    ),
+):
+    expected_token = settings.internal_service_token.get_secret_value()
+
+    if (
+        not token
+        or not hmac.compare_digest(
+            token,
+            expected_token,
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid internal service credentials.",
+        )
+
+    return True

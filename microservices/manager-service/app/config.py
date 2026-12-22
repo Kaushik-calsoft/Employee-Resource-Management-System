@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     aws_region: str = "ap-south-1"
     manager_table_name: str = "ManagerTable"
 
+    audit_queue_url: str
+
     cognito_user_pool_id: str
     cognito_app_client_id: str
     manager_temporary_password: SecretStr

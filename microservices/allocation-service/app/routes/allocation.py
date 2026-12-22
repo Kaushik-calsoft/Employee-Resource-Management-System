@@ -1,4 +1,6 @@
 
+import logging
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -23,6 +25,9 @@ from app.services.allocation_service import (
     get_allocations_by_project,
     update_allocation,
 )
+from app.services.audit_publisher import (
+    publish_allocation_audit_event,
+)
 from app.services.engineer_client import (
     EngineerInactiveError,
     EngineerNotFoundError,
@@ -45,8 +50,37 @@ from app.services.project_client import (
     get_project_by_id,
 )
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/allocations", tags=["Allocations"])
+
+
+def publish_allocation_audit_safely(
+    action: str,
+    allocation_id: str,
+    current_user: dict,
+    before: dict | None = None,
+    after: dict | None = None,
+):
+    """
+    Publish audit events without interrupting business operations
+    if the SQS queue is temporarily unavailable.
+    """
+    try:
+        publish_allocation_audit_event(
+            action=action,
+            allocation_id=allocation_id,
+            current_user=current_user,
+            before=before,
+            after=after,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to publish Allocation audit event. "
+            "action=%s allocation_id=%s",
+            action,
+            allocation_id,
+        )
 
 
 def handle_project_service_error(error: ProjectServiceError) -> HTTPException:
@@ -195,7 +229,19 @@ def create_new_allocation(
     except EngineerServiceError as error:
         raise handle_engineer_service_error(error) from error
 
-    return create_allocation(allocation, table)
+    created_allocation = create_allocation(
+        allocation,
+        table,
+    )
+
+    publish_allocation_audit_safely(
+        action="CREATE",
+        allocation_id=created_allocation["allocation_id"],
+        current_user=current_user,
+        after=created_allocation,
+    )
+
+    return created_allocation
 
 
 @router.get(
@@ -327,7 +373,6 @@ def update_existing_allocation(
     manager_http_client: httpx.Client = Depends(get_manager_http_client),
     engineer_http_client: httpx.Client = Depends(get_engineer_http_client),
 ):
-    # Retrieve the existing allocation first.
     existing_allocation = get_allocation(
         allocation_id,
         table,
@@ -335,7 +380,6 @@ def update_existing_allocation(
 
     is_admin = "Admin" in current_user["groups"]
 
-    # ProjectManagers must own the allocation's current project.
     if not is_admin:
         verify_project_manager_ownership(
             existing_allocation["project_id"],
@@ -344,7 +388,6 @@ def update_existing_allocation(
             manager_http_client,
         )
 
-    # Validate a new project if project_id is being changed.
     if allocation.project_id is not None:
         try:
             target_project = get_project_by_id(
@@ -360,8 +403,6 @@ def update_existing_allocation(
                 detail="Target project not found.",
             )
 
-        # A ProjectManager cannot move an allocation
-        # into a project owned by another manager.
         if not is_admin:
             manager = get_authenticated_manager(
                 current_user,
@@ -371,10 +412,11 @@ def update_existing_allocation(
             if target_project.get("manager_id") != manager.get("manager_id"):
                 raise HTTPException(
                     status_code=403,
-                    detail="You cannot move an allocation to another manager's project.",
+                    detail=(
+                        "You cannot move an allocation to another manager's project."
+                    ),
                 )
 
-    # Validate a new engineer if engineer_id is being changed.
     if allocation.engineer_id is not None:
         try:
             validate_engineer(
@@ -384,11 +426,21 @@ def update_existing_allocation(
         except EngineerServiceError as error:
             raise handle_engineer_service_error(error) from error
 
-    return update_allocation(
+    updated_allocation = update_allocation(
         allocation_id,
         allocation,
         table,
     )
+
+    publish_allocation_audit_safely(
+        action="UPDATE",
+        allocation_id=allocation_id,
+        current_user=current_user,
+        before=existing_allocation,
+        after=updated_allocation,
+    )
+
+    return updated_allocation
 
 
 @router.delete(
@@ -409,8 +461,6 @@ def delete_existing_allocation(
 
     is_admin = "Admin" in current_user["groups"]
 
-    # ProjectManagers can delete only allocations
-    # belonging to their assigned projects.
     if not is_admin:
         verify_project_manager_ownership(
             existing_allocation["project_id"],
@@ -419,7 +469,16 @@ def delete_existing_allocation(
             manager_http_client,
         )
 
-    return delete_allocation(
+    deleted_allocation = delete_allocation(
         allocation_id,
         table,
     )
+
+    publish_allocation_audit_safely(
+        action="DELETE",
+        allocation_id=allocation_id,
+        current_user=current_user,
+        before=deleted_allocation,
+    )
+
+    return deleted_allocation

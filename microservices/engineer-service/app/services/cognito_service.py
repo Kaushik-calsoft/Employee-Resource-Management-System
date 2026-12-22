@@ -1,8 +1,9 @@
 
+import contextlib
+
 import boto3
 
 from app.config import settings
-
 
 # Cognito configuration
 cognito_client = boto3.client(
@@ -83,13 +84,11 @@ def create_engineer_cognito_user(email: str):
 
     except Exception:
         # Clean up the Cognito account if provisioning fails.
-        try:
+        with contextlib.suppress(Exception):
             cognito_client.admin_delete_user(
                 UserPoolId=settings.cognito_user_pool_id,
                 Username=username,
             )
-        except Exception:
-            pass
 
         raise
 

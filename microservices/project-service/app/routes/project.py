@@ -1,17 +1,24 @@
 
+import logging
+
+import httpx
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.dependencies import (
     get_current_user,
+    get_manager_http_client,
     require_admin_or_project_manager,
+    require_internal_service,
 )
 from app.models import ProjectCreate, ProjectResponse, ProjectUpdate
+from app.services.audit_publisher import publish_project_audit_event
 from app.services.manager_client import (
     ManagerServiceError,
     ManagerServiceTimeoutError,
     ManagerServiceUnavailableError,
     get_manager_by_cognito_sub,
+    get_manager_by_id,
 )
 from app.services.project_service import (
     create_project,
@@ -22,10 +29,42 @@ from app.services.project_service import (
     update_project,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/projects",
     tags=["Projects"],
 )
+
+
+def publish_project_audit_safely(
+    *,
+    actor: dict,
+    action: str,
+    project_id: str,
+    before: dict | None = None,
+    after: dict | None = None,
+) -> None:
+    """
+    Publishes an audit event without affecting the
+    success of the original project operation.
+    """
+
+    try:
+        publish_project_audit_event(
+            actor=actor,
+            action=action,
+            project_id=project_id,
+            before=before,
+            after=after,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to publish Project audit event. "
+            "action=%s project_id=%s",
+            action,
+            project_id,
+        )
 
 
 def manager_service_http_exception(
@@ -60,6 +99,32 @@ def manager_service_http_exception(
     )
 
 
+@router.get(
+    "/internal/{project_id}",
+    response_model=ProjectResponse,
+    include_in_schema=False,
+)
+def get_project_internal(
+    project_id: str,
+    _: bool = Depends(require_internal_service),
+):
+    """
+    Retrieves project details for trusted internal services.
+
+    Does not apply end-user role or ownership restrictions.
+    """
+
+    project = get_project_by_id(project_id)
+
+    if project is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Project not found.",
+        )
+
+    return project
+
+
 @router.post(
     "",
     response_model=ProjectResponse,
@@ -68,12 +133,13 @@ def manager_service_http_exception(
 def create_new_project(
     project: ProjectCreate,
     current_user: dict = Depends(require_admin_or_project_manager),
+    manager_http_client: httpx.Client = Depends(get_manager_http_client),
 ):
     """
     Creates a project.
 
     Admin:
-    Can create a project for any valid Manager.
+    Can create a project for any existing Manager.
 
     Project Manager:
     Can create a project only for themselves.
@@ -91,9 +157,21 @@ def create_new_project(
                     detail="Admin must provide a Manager ID.",
                 )
 
+            manager = get_manager_by_id(
+                manager_http_client,
+                manager_id,
+            )
+
+            if manager is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Manager not found.",
+                )
+
         else:
             manager = get_manager_by_cognito_sub(
-                current_user["sub"]
+                manager_http_client,
+                current_user["sub"],
             )
 
             if manager is None:
@@ -106,7 +184,16 @@ def create_new_project(
 
         project_data["manager_id"] = manager_id
 
-        return create_project(project_data)
+        created_project = create_project(project_data)
+
+        publish_project_audit_safely(
+            actor=current_user,
+            action="CREATE",
+            project_id=created_project["project_id"],
+            after=created_project,
+        )
+
+        return created_project
 
     except ValueError as error:
         raise HTTPException(
@@ -129,6 +216,7 @@ def create_new_project(
 def get_project(
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    manager_http_client: httpx.Client = Depends(get_manager_http_client),
 ):
     """
     Retrieves a project by ID.
@@ -153,7 +241,8 @@ def get_project(
     if "ProjectManager" in groups:
         try:
             manager = get_manager_by_cognito_sub(
-                current_user["sub"]
+                manager_http_client,
+                current_user["sub"],
             )
 
             if manager is None:
@@ -189,6 +278,7 @@ def get_project(
 )
 def get_projects(
     current_user: dict = Depends(get_current_user),
+    manager_http_client: httpx.Client = Depends(get_manager_http_client),
 ):
     """
     Retrieves projects based on the user's role.
@@ -208,7 +298,8 @@ def get_projects(
     if "ProjectManager" in groups:
         try:
             manager = get_manager_by_cognito_sub(
-                current_user["sub"]
+                manager_http_client,
+                current_user["sub"],
             )
 
             if manager is None:
@@ -242,6 +333,7 @@ def replace_project(
     project_id: str,
     project: ProjectUpdate,
     current_user: dict = Depends(get_current_user),
+    manager_http_client: httpx.Client = Depends(get_manager_http_client),
 ):
     """
     Fully updates an existing project.
@@ -274,7 +366,8 @@ def replace_project(
                 )
 
             manager = get_manager_by_cognito_sub(
-                current_user["sub"]
+                manager_http_client,
+                current_user["sub"],
             )
 
             if manager is None:
@@ -283,19 +376,23 @@ def replace_project(
                     detail="Manager account not found.",
                 )
 
-            existing_project = get_project_by_id(project_id)
+        existing_project = get_project_by_id(project_id)
 
-            if existing_project is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Project not found.",
-                )
+        if existing_project is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Project not found.",
+            )
 
-            if existing_project["manager_id"] != manager["manager_id"]:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You cannot update another Manager's project.",
-                )
+        if (
+            is_manager
+            and not is_admin
+            and existing_project["manager_id"] != manager["manager_id"]
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot update another Manager's project.",
+            )
 
         updated_project = update_project(
             project_id,
@@ -308,6 +405,15 @@ def replace_project(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Project not found.",
+            )
+
+        if existing_project != updated_project:
+            publish_project_audit_safely(
+                actor=current_user,
+                action="UPDATE",
+                project_id=project_id,
+                before=existing_project,
+                after=updated_project,
             )
 
         return updated_project
@@ -340,6 +446,7 @@ def partially_update_project(
     project_id: str,
     project: ProjectUpdate,
     current_user: dict = Depends(get_current_user),
+    manager_http_client: httpx.Client = Depends(get_manager_http_client),
 ):
     """
     Partially updates an existing project.
@@ -372,7 +479,8 @@ def partially_update_project(
                 )
 
             manager = get_manager_by_cognito_sub(
-                current_user["sub"]
+                manager_http_client,
+                current_user["sub"],
             )
 
             if manager is None:
@@ -381,19 +489,23 @@ def partially_update_project(
                     detail="Manager account not found.",
                 )
 
-            existing_project = get_project_by_id(project_id)
+        existing_project = get_project_by_id(project_id)
 
-            if existing_project is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Project not found.",
-                )
+        if existing_project is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Project not found.",
+            )
 
-            if existing_project["manager_id"] != manager["manager_id"]:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You cannot update another Manager's project.",
-                )
+        if (
+            is_manager
+            and not is_admin
+            and existing_project["manager_id"] != manager["manager_id"]
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You cannot update another Manager's project.",
+            )
 
         updated_project = update_project(
             project_id,
@@ -406,6 +518,15 @@ def partially_update_project(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Project not found.",
+            )
+
+        if existing_project != updated_project:
+            publish_project_audit_safely(
+                actor=current_user,
+                action="UPDATE",
+                project_id=project_id,
+                before=existing_project,
+                after=updated_project,
             )
 
         return updated_project
@@ -439,6 +560,7 @@ def delete_project_endpoint(
     current_user: dict = Depends(
         require_admin_or_project_manager
     ),
+    manager_http_client: httpx.Client = Depends(get_manager_http_client),
 ):
     """
     Deletes a project.
@@ -457,7 +579,8 @@ def delete_project_endpoint(
 
         if not is_admin:
             manager = get_manager_by_cognito_sub(
-                current_user["sub"]
+                manager_http_client,
+                current_user["sub"],
             )
 
             if manager is None:
@@ -490,6 +613,13 @@ def delete_project_endpoint(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Project not found.",
             )
+
+        publish_project_audit_safely(
+            actor=current_user,
+            action="DELETE",
+            project_id=project_id,
+            before=deleted_project,
+        )
 
         return deleted_project
 
