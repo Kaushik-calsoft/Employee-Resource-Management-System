@@ -12,7 +12,7 @@ def get_entity_audit_history(
     )
 
     response = audit_table.query(
-        IndexName="EntityAuditIndex",
+        IndexName="GSI1",
         KeyConditionExpression=(
             Key("entity_key").eq(entity_key)
         ),
